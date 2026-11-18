@@ -1,0 +1,30 @@
+{
+  "body": {
+    "agreement_signed": 8691,
+    "bank_details": 9022,
+    "disbursed": 7637,
+    "enach_done": 7903,
+    "fees_paid": 69240,
+    "kyc_initiated": 304517,
+    "kyc_verified": 43945,
+    "loans_applied": 9577,
+    "signups": 402949
+  },
+  "cacheable": false,
+  "comparable": {
+    "agreement_signed": 8691,
+    "bank_details": 9022,
+    "disbursed": 7637,
+    "enach_done": 7903,
+    "fees_paid": 69240,
+    "kyc_initiated": 304517,
+    "kyc_verified": 43945,
+    "loans_applied": 9577,
+    "signups": 402949
+  },
+  "content_type": "application/json",
+  "path": "/api/funnel/data",
+  "query": {},
+  "status": 200,
+  "tier": "normalized"
+}

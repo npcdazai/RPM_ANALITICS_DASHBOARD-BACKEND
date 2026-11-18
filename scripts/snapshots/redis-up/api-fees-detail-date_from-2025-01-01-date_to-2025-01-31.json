@@ -1,0 +1,495 @@
+{
+  "body": [
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 176713.0,
+      "fee_count": 1785,
+      "fee_date": "2026-10-26"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 165132.0,
+      "fee_count": 1668,
+      "fee_date": "2026-10-25"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 196911.0,
+      "fee_count": 1989,
+      "fee_date": "2026-10-24"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 133254.0,
+      "fee_count": 1346,
+      "fee_date": "2026-10-23"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 131472.0,
+      "fee_count": 1328,
+      "fee_date": "2026-10-22"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 144540.0,
+      "fee_count": 1460,
+      "fee_date": "2026-10-21"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 144144.0,
+      "fee_count": 1456,
+      "fee_date": "2026-10-20"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 180378.0,
+      "fee_count": 1822,
+      "fee_date": "2026-10-19"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 132759.0,
+      "fee_count": 1341,
+      "fee_date": "2026-10-18"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 135432.0,
+      "fee_count": 1368,
+      "fee_date": "2026-10-17"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 189090.0,
+      "fee_count": 1910,
+      "fee_date": "2026-10-16"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 208296.0,
+      "fee_count": 2104,
+      "fee_date": "2026-10-15"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 227997.0,
+      "fee_count": 2303,
+      "fee_date": "2026-10-14"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 220669.0,
+      "fee_count": 2229,
+      "fee_date": "2026-10-13"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 259281.0,
+      "fee_count": 2619,
+      "fee_date": "2026-10-12"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 220077.0,
+      "fee_count": 2223,
+      "fee_date": "2026-10-11"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 274426.0,
+      "fee_count": 2772,
+      "fee_date": "2026-10-10"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 151371.0,
+      "fee_count": 1529,
+      "fee_date": "2026-10-09"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 193048.0,
+      "fee_count": 1950,
+      "fee_date": "2026-10-08"
+    },
+    {
+      "avg_amount": 98.96,
+      "fee_amount": 231368.0,
+      "fee_count": 2338,
+      "fee_date": "2026-10-07"
+    },
+    {
+      "avg_amount": 98.99,
+      "fee_amount": 230361.0,
+      "fee_count": 2327,
+      "fee_date": "2026-10-06"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 288575.0,
+      "fee_count": 2915,
+      "fee_date": "2026-10-05"
+    },
+    {
+      "avg_amount": 98.99,
+      "fee_amount": 310343.0,
+      "fee_count": 3135,
+      "fee_date": "2026-10-04"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 345896.0,
+      "fee_count": 3494,
+      "fee_date": "2026-10-03"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 388565.0,
+      "fee_count": 3925,
+      "fee_date": "2026-10-02"
+    },
+    {
+      "avg_amount": 98.98,
+      "fee_amount": 190642.0,
+      "fee_count": 1926,
+      "fee_date": "2026-10-01"
+    },
+    {
+      "avg_amount": 98.99,
+      "fee_amount": 233812.0,
+      "fee_count": 2362,
+      "fee_date": "2026-09-30"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 210573.0,
+      "fee_count": 2127,
+      "fee_date": "2026-09-29"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 215127.0,
+      "fee_count": 2173,
+      "fee_date": "2026-09-28"
+    },
+    {
+      "avg_amount": 68.66,
+      "fee_amount": 96051.0,
+      "fee_count": 1399,
+      "fee_date": "2026-09-27"
+    },
+    {
+      "avg_amount": 72.63,
+      "fee_amount": 182438.0,
+      "fee_count": 2512,
+      "fee_date": "2026-09-26"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 149985.0,
+      "fee_count": 1515,
+      "fee_date": "2026-09-25"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 92466.0,
+      "fee_count": 934,
+      "fee_date": "2026-09-24"
+    },
+    {
+      "avg_amount": 104.4,
+      "fee_amount": 56063.0,
+      "fee_count": 537,
+      "fee_date": "2026-09-23"
+    },
+    {
+      "avg_amount": 98.63,
+      "fee_amount": 40440.0,
+      "fee_count": 410,
+      "fee_date": "2026-09-22"
+    },
+    {
+      "avg_amount": 199.0,
+      "fee_amount": 199.0,
+      "fee_count": 1,
+      "fee_date": "2026-09-16"
+    },
+    {
+      "avg_amount": 199.0,
+      "fee_amount": 199.0,
+      "fee_count": 1,
+      "fee_date": "2026-09-11"
+    },
+    {
+      "avg_amount": 199.0,
+      "fee_amount": 597.0,
+      "fee_count": 3,
+      "fee_date": "2026-09-10"
+    },
+    {
+      "avg_amount": 199.0,
+      "fee_amount": 199.0,
+      "fee_count": 1,
+      "fee_date": "2026-09-09"
+    },
+    {
+      "avg_amount": 100.0,
+      "fee_amount": 200.0,
+      "fee_count": 2,
+      "fee_date": "2026-09-08"
+    }
+  ],
+  "cacheable": false,
+  "comparable": [
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 176713.0,
+      "fee_count": 1785,
+      "fee_date": "2026-10-26"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 165132.0,
+      "fee_count": 1668,
+      "fee_date": "2026-10-25"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 196911.0,
+      "fee_count": 1989,
+      "fee_date": "2026-10-24"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 133254.0,
+      "fee_count": 1346,
+      "fee_date": "2026-10-23"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 131472.0,
+      "fee_count": 1328,
+      "fee_date": "2026-10-22"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 144540.0,
+      "fee_count": 1460,
+      "fee_date": "2026-10-21"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 144144.0,
+      "fee_count": 1456,
+      "fee_date": "2026-10-20"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 180378.0,
+      "fee_count": 1822,
+      "fee_date": "2026-10-19"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 132759.0,
+      "fee_count": 1341,
+      "fee_date": "2026-10-18"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 135432.0,
+      "fee_count": 1368,
+      "fee_date": "2026-10-17"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 189090.0,
+      "fee_count": 1910,
+      "fee_date": "2026-10-16"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 208296.0,
+      "fee_count": 2104,
+      "fee_date": "2026-10-15"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 227997.0,
+      "fee_count": 2303,
+      "fee_date": "2026-10-14"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 220669.0,
+      "fee_count": 2229,
+      "fee_date": "2026-10-13"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 259281.0,
+      "fee_count": 2619,
+      "fee_date": "2026-10-12"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 220077.0,
+      "fee_count": 2223,
+      "fee_date": "2026-10-11"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 274426.0,
+      "fee_count": 2772,
+      "fee_date": "2026-10-10"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 151371.0,
+      "fee_count": 1529,
+      "fee_date": "2026-10-09"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 193048.0,
+      "fee_count": 1950,
+      "fee_date": "2026-10-08"
+    },
+    {
+      "avg_amount": 98.96,
+      "fee_amount": 231368.0,
+      "fee_count": 2338,
+      "fee_date": "2026-10-07"
+    },
+    {
+      "avg_amount": 98.99,
+      "fee_amount": 230361.0,
+      "fee_count": 2327,
+      "fee_date": "2026-10-06"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 288575.0,
+      "fee_count": 2915,
+      "fee_date": "2026-10-05"
+    },
+    {
+      "avg_amount": 98.99,
+      "fee_amount": 310343.0,
+      "fee_count": 3135,
+      "fee_date": "2026-10-04"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 345896.0,
+      "fee_count": 3494,
+      "fee_date": "2026-10-03"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 388565.0,
+      "fee_count": 3925,
+      "fee_date": "2026-10-02"
+    },
+    {
+      "avg_amount": 98.98,
+      "fee_amount": 190642.0,
+      "fee_count": 1926,
+      "fee_date": "2026-10-01"
+    },
+    {
+      "avg_amount": 98.99,
+      "fee_amount": 233812.0,
+      "fee_count": 2362,
+      "fee_date": "2026-09-30"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 210573.0,
+      "fee_count": 2127,
+      "fee_date": "2026-09-29"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 215127.0,
+      "fee_count": 2173,
+      "fee_date": "2026-09-28"
+    },
+    {
+      "avg_amount": 68.66,
+      "fee_amount": 96051.0,
+      "fee_count": 1399,
+      "fee_date": "2026-09-27"
+    },
+    {
+      "avg_amount": 72.63,
+      "fee_amount": 182438.0,
+      "fee_count": 2512,
+      "fee_date": "2026-09-26"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 149985.0,
+      "fee_count": 1515,
+      "fee_date": "2026-09-25"
+    },
+    {
+      "avg_amount": 99.0,
+      "fee_amount": 92466.0,
+      "fee_count": 934,
+      "fee_date": "2026-09-24"
+    },
+    {
+      "avg_amount": 104.4,
+      "fee_amount": 56063.0,
+      "fee_count": 537,
+      "fee_date": "2026-09-23"
+    },
+    {
+      "avg_amount": 98.63,
+      "fee_amount": 40440.0,
+      "fee_count": 410,
+      "fee_date": "2026-09-22"
+    },
+    {
+      "avg_amount": 199.0,
+      "fee_amount": 199.0,
+      "fee_count": 1,
+      "fee_date": "2026-09-16"
+    },
+    {
+      "avg_amount": 199.0,
+      "fee_amount": 199.0,
+      "fee_count": 1,
+      "fee_date": "2026-09-11"
+    },
+    {
+      "avg_amount": 199.0,
+      "fee_amount": 597.0,
+      "fee_count": 3,
+      "fee_date": "2026-09-10"
+    },
+    {
+      "avg_amount": 199.0,
+      "fee_amount": 199.0,
+      "fee_count": 1,
+      "fee_date": "2026-09-09"
+    },
+    {
+      "avg_amount": 100.0,
+      "fee_amount": 200.0,
+      "fee_count": 2,
+      "fee_date": "2026-09-08"
+    }
+  ],
+  "content_type": "application/json",
+  "path": "/api/fees/detail",
+  "query": {
+    "date_from": "2025-01-01",
+    "date_to": "2025-01-31"
+  },
+  "status": 200,
+  "tier": "raw"
+}

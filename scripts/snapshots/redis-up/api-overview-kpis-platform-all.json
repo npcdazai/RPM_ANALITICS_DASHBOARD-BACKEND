@@ -1,0 +1,38 @@
+{
+  "body": {
+    "avg_ticket": 5205,
+    "disb_rate": 11.0,
+    "fee_rate": 22.7,
+    "kyc_rate": 75.6,
+    "pending": 1940,
+    "total_disb": 7637,
+    "total_disb_amt": 39747000.0,
+    "total_fees": 69239,
+    "total_fees_amt": 6749089.0,
+    "total_kyc": 304513,
+    "total_net": 32711781.0,
+    "total_signups": 402947
+  },
+  "cacheable": true,
+  "comparable": {
+    "avg_ticket": 5205,
+    "disb_rate": 11.0,
+    "fee_rate": 22.7,
+    "kyc_rate": 75.6,
+    "pending": "<X>",
+    "total_disb": 7637,
+    "total_disb_amt": 39747000.0,
+    "total_fees": 69239,
+    "total_fees_amt": 6749089.0,
+    "total_kyc": 304513,
+    "total_net": 32711781.0,
+    "total_signups": 402947
+  },
+  "content_type": "application/json",
+  "path": "/api/overview/kpis",
+  "query": {
+    "platform": "all"
+  },
+  "status": 200,
+  "tier": "normalized"
+}

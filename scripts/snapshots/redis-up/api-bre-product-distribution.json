@@ -1,0 +1,20 @@
+{
+  "body": [
+    {
+      "cnt": 9577,
+      "product": "PLN-SEC-2025-000010"
+    }
+  ],
+  "cacheable": false,
+  "comparable": [
+    {
+      "cnt": 9577,
+      "product": "PLN-SEC-2025-000010"
+    }
+  ],
+  "content_type": "application/json",
+  "path": "/api/bre/product-distribution",
+  "query": {},
+  "status": 200,
+  "tier": "raw"
+}

@@ -1,0 +1,20 @@
+{
+  "body": {
+    "kyc_rate": 75.6,
+    "not_started": 98433,
+    "total_kyc": 304514,
+    "total_users": 402947
+  },
+  "cacheable": false,
+  "comparable": {
+    "kyc_rate": 75.6,
+    "not_started": 98433,
+    "total_kyc": 304514,
+    "total_users": 402947
+  },
+  "content_type": "application/json",
+  "path": "/api/kyc/kpis",
+  "query": {},
+  "status": 200,
+  "tier": "normalized"
+}

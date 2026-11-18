@@ -1,0 +1,36 @@
+{
+  "body": [
+    {
+      "cnt": 353208,
+      "status": "in_progress"
+    },
+    {
+      "cnt": 43415,
+      "status": "rejected"
+    },
+    {
+      "cnt": 7616,
+      "status": "completed"
+    }
+  ],
+  "cacheable": false,
+  "comparable": [
+    {
+      "cnt": 353208,
+      "status": "in_progress"
+    },
+    {
+      "cnt": 43415,
+      "status": "rejected"
+    },
+    {
+      "cnt": 7616,
+      "status": "completed"
+    }
+  ],
+  "content_type": "application/json",
+  "path": "/api/dropoff/workflow-status",
+  "query": {},
+  "status": 200,
+  "tier": "raw"
+}

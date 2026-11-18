@@ -1,0 +1,320 @@
+{
+  "body": {
+    "meta": {
+      "cohort": "payment_day_ist",
+      "date_from": null,
+      "date_to": null,
+      "mode": "standing",
+      "source": "v_af_report_export + journey_workflows",
+      "unit": "applications"
+    },
+    "stages": [
+      {
+        "applications": 0,
+        "completed": 0,
+        "in_progress": 0,
+        "rejected": 0,
+        "share": 0.0,
+        "stage": "Login/Sign-up",
+        "step_code": "login_signup"
+      },
+      {
+        "applications": 0,
+        "completed": 0,
+        "in_progress": 0,
+        "rejected": 0,
+        "share": 0.0,
+        "stage": "Basic Details",
+        "step_code": "personal_details"
+      },
+      {
+        "applications": 18,
+        "completed": 0,
+        "in_progress": 4,
+        "rejected": 14,
+        "share": 0.03,
+        "stage": "A.F. Paid",
+        "step_code": "assessment_fee_payment"
+      },
+      {
+        "applications": 17496,
+        "completed": 0,
+        "in_progress": 2625,
+        "rejected": 14871,
+        "share": 25.44,
+        "stage": "PAN Verification",
+        "step_code": "pan_verification"
+      },
+      {
+        "applications": 1024,
+        "completed": 0,
+        "in_progress": 496,
+        "rejected": 528,
+        "share": 1.49,
+        "stage": "Professional Details",
+        "step_code": "professional_details"
+      },
+      {
+        "applications": 6360,
+        "completed": 0,
+        "in_progress": 5452,
+        "rejected": 908,
+        "share": 9.25,
+        "stage": "KYC",
+        "step_code": "ekyc_ckyc"
+      },
+      {
+        "applications": 2852,
+        "completed": 0,
+        "in_progress": 2828,
+        "rejected": 24,
+        "share": 4.15,
+        "stage": "Selfie",
+        "step_code": "selfie_match"
+      },
+      {
+        "applications": 27140,
+        "completed": 0,
+        "in_progress": 2873,
+        "rejected": 24267,
+        "share": 39.46,
+        "stage": "Address",
+        "step_code": "address_submission"
+      },
+      {
+        "applications": 2329,
+        "completed": 0,
+        "in_progress": 5,
+        "rejected": 2324,
+        "share": 3.39,
+        "stage": "Credit Queue",
+        "step_code": "credit_queue"
+      },
+      {
+        "applications": 2001,
+        "completed": 0,
+        "in_progress": 1976,
+        "rejected": 25,
+        "share": 2.91,
+        "stage": "Loan Offer",
+        "step_code": "loan_application"
+      },
+      {
+        "applications": 539,
+        "completed": 0,
+        "in_progress": 276,
+        "rejected": 263,
+        "share": 0.78,
+        "stage": "Bank Details",
+        "step_code": "bank_details"
+      },
+      {
+        "applications": 177,
+        "completed": 0,
+        "in_progress": 177,
+        "rejected": 0,
+        "share": 0.26,
+        "stage": "Agreement",
+        "step_code": "agreement_signing"
+      },
+      {
+        "applications": 934,
+        "completed": 0,
+        "in_progress": 931,
+        "rejected": 3,
+        "share": 1.36,
+        "stage": "NACH",
+        "step_code": "enach_mandate"
+      },
+      {
+        "applications": 45,
+        "completed": 1,
+        "in_progress": 23,
+        "rejected": 21,
+        "share": 0.07,
+        "stage": "PDQ Check",
+        "step_code": "pdq_check"
+      },
+      {
+        "applications": 7860,
+        "completed": 7613,
+        "in_progress": 154,
+        "rejected": 93,
+        "share": 11.43,
+        "stage": "Disbursed",
+        "step_code": "disbursement"
+      }
+    ],
+    "summary": {
+      "completed": 7614,
+      "in_progress": 17820,
+      "placed": 68775,
+      "rejected": 43341,
+      "total": 69239,
+      "unknown_step": 0,
+      "unmatched": 464
+    }
+  },
+  "cacheable": true,
+  "comparable": {
+    "meta": {
+      "cohort": "payment_day_ist",
+      "date_from": null,
+      "date_to": null,
+      "mode": "standing",
+      "source": "v_af_report_export + journey_workflows",
+      "unit": "applications"
+    },
+    "stages": [
+      {
+        "applications": 0,
+        "completed": 0,
+        "in_progress": 0,
+        "rejected": 0,
+        "share": 0.0,
+        "stage": "Login/Sign-up",
+        "step_code": "login_signup"
+      },
+      {
+        "applications": 0,
+        "completed": 0,
+        "in_progress": 0,
+        "rejected": 0,
+        "share": 0.0,
+        "stage": "Basic Details",
+        "step_code": "personal_details"
+      },
+      {
+        "applications": 18,
+        "completed": 0,
+        "in_progress": 4,
+        "rejected": 14,
+        "share": 0.03,
+        "stage": "A.F. Paid",
+        "step_code": "assessment_fee_payment"
+      },
+      {
+        "applications": 17496,
+        "completed": 0,
+        "in_progress": 2625,
+        "rejected": 14871,
+        "share": 25.44,
+        "stage": "PAN Verification",
+        "step_code": "pan_verification"
+      },
+      {
+        "applications": 1024,
+        "completed": 0,
+        "in_progress": 496,
+        "rejected": 528,
+        "share": 1.49,
+        "stage": "Professional Details",
+        "step_code": "professional_details"
+      },
+      {
+        "applications": 6360,
+        "completed": 0,
+        "in_progress": 5452,
+        "rejected": 908,
+        "share": 9.25,
+        "stage": "KYC",
+        "step_code": "ekyc_ckyc"
+      },
+      {
+        "applications": 2852,
+        "completed": 0,
+        "in_progress": 2828,
+        "rejected": 24,
+        "share": 4.15,
+        "stage": "Selfie",
+        "step_code": "selfie_match"
+      },
+      {
+        "applications": 27140,
+        "completed": 0,
+        "in_progress": 2873,
+        "rejected": 24267,
+        "share": 39.46,
+        "stage": "Address",
+        "step_code": "address_submission"
+      },
+      {
+        "applications": 2329,
+        "completed": 0,
+        "in_progress": 5,
+        "rejected": 2324,
+        "share": 3.39,
+        "stage": "Credit Queue",
+        "step_code": "credit_queue"
+      },
+      {
+        "applications": 2001,
+        "completed": 0,
+        "in_progress": 1976,
+        "rejected": 25,
+        "share": 2.91,
+        "stage": "Loan Offer",
+        "step_code": "loan_application"
+      },
+      {
+        "applications": 539,
+        "completed": 0,
+        "in_progress": 276,
+        "rejected": 263,
+        "share": 0.78,
+        "stage": "Bank Details",
+        "step_code": "bank_details"
+      },
+      {
+        "applications": 177,
+        "completed": 0,
+        "in_progress": 177,
+        "rejected": 0,
+        "share": 0.26,
+        "stage": "Agreement",
+        "step_code": "agreement_signing"
+      },
+      {
+        "applications": 934,
+        "completed": 0,
+        "in_progress": 931,
+        "rejected": 3,
+        "share": 1.36,
+        "stage": "NACH",
+        "step_code": "enach_mandate"
+      },
+      {
+        "applications": 45,
+        "completed": 1,
+        "in_progress": 23,
+        "rejected": 21,
+        "share": 0.07,
+        "stage": "PDQ Check",
+        "step_code": "pdq_check"
+      },
+      {
+        "applications": 7860,
+        "completed": 7613,
+        "in_progress": 154,
+        "rejected": 93,
+        "share": 11.43,
+        "stage": "Disbursed",
+        "step_code": "disbursement"
+      }
+    ],
+    "summary": {
+      "completed": 7614,
+      "in_progress": 17820,
+      "placed": 68775,
+      "rejected": 43341,
+      "total": 69239,
+      "unknown_step": 0,
+      "unmatched": 464
+    }
+  },
+  "content_type": "application/json",
+  "path": "/api/funnel/standing",
+  "query": {},
+  "status": 200,
+  "tier": "normalized"
+}

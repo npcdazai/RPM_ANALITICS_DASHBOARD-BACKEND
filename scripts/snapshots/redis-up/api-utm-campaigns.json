@@ -1,0 +1,42 @@
+{
+  "body": [
+    {
+      "campaign": "live",
+      "cnt": 361565,
+      "source": "cready"
+    },
+    {
+      "campaign": "xyz",
+      "cnt": 24608,
+      "source": "CreadyLendingPage"
+    },
+    {
+      "campaign": "def",
+      "cnt": 1,
+      "source": "CreditLinks"
+    }
+  ],
+  "cacheable": false,
+  "comparable": [
+    {
+      "campaign": "live",
+      "cnt": 361565,
+      "source": "cready"
+    },
+    {
+      "campaign": "xyz",
+      "cnt": 24608,
+      "source": "CreadyLendingPage"
+    },
+    {
+      "campaign": "def",
+      "cnt": 1,
+      "source": "CreditLinks"
+    }
+  ],
+  "content_type": "application/json",
+  "path": "/api/utm/campaigns",
+  "query": {},
+  "status": 200,
+  "tier": "raw"
+}

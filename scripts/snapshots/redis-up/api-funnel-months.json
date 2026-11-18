@@ -1,0 +1,18 @@
+{
+  "body": [
+    "2025-07",
+    "2026-09",
+    "2026-10"
+  ],
+  "cacheable": false,
+  "comparable": [
+    "2025-07",
+    "2026-09",
+    "2026-10"
+  ],
+  "content_type": "application/json",
+  "path": "/api/funnel/months",
+  "query": {},
+  "status": 200,
+  "tier": "raw"
+}

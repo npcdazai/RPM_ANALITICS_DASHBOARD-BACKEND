@@ -1,0 +1,320 @@
+{
+  "body": {
+    "by_entity": [
+      {
+        "cnt": 21018,
+        "entity": "FINTREE FINANCE PRIVATE LIMITED"
+      },
+      {
+        "cnt": 18438,
+        "entity": "quickmoney"
+      },
+      {
+        "cnt": 3632,
+        "entity": "RULOANS FINANCIAL SERVICES P LTD"
+      },
+      {
+        "cnt": 249,
+        "entity": "rapid_money"
+      },
+      {
+        "cnt": 78,
+        "entity": "ruloans"
+      }
+    ],
+    "by_stage": [
+      {
+        "cnt": 24267,
+        "stage": "address_submission"
+      },
+      {
+        "cnt": 14935,
+        "stage": "pan_verification"
+      },
+      {
+        "cnt": 2324,
+        "stage": "credit_queue"
+      },
+      {
+        "cnt": 908,
+        "stage": "ekyc_ckyc"
+      },
+      {
+        "cnt": 535,
+        "stage": "professional_details"
+      },
+      {
+        "cnt": 263,
+        "stage": "bank_details"
+      },
+      {
+        "cnt": 93,
+        "stage": "disbursement"
+      },
+      {
+        "cnt": 25,
+        "stage": "loan_application"
+      },
+      {
+        "cnt": 24,
+        "stage": "selfie_match"
+      },
+      {
+        "cnt": 21,
+        "stage": "pdq_check"
+      },
+      {
+        "cnt": 17,
+        "stage": "assessment_fee_payment"
+      },
+      {
+        "cnt": 3,
+        "stage": "enach_mandate"
+      }
+    ],
+    "distinct_entities": 5,
+    "distinct_reasons": 115,
+    "monthly": [
+      {
+        "month": "2026-09",
+        "rejected": 11778,
+        "rejection_rate": 12.4,
+        "total": 95064
+      },
+      {
+        "month": "2026-10",
+        "rejected": 31637,
+        "rejection_rate": 10.2,
+        "total": 309177
+      }
+    ],
+    "reasons": [
+      {
+        "cnt": 23190,
+        "reason": "Approved amount not found."
+      },
+      {
+        "cnt": 6258,
+        "reason": "pan verification failed"
+      },
+      {
+        "cnt": 1653,
+        "reason": "Profile Mismatch"
+      },
+      {
+        "cnt": 1560,
+        "reason": "pincode is blacklisted"
+      },
+      {
+        "cnt": 1545,
+        "reason": "FINTREE FI rejection flag passed - email check failed"
+      },
+      {
+        "cnt": 1538,
+        "reason": "Loan rejected by lender"
+      },
+      {
+        "cnt": 1374,
+        "reason": "user found in Rapid Money - Not eligible"
+      },
+      {
+        "cnt": 1220,
+        "reason": "Age validation failed: You must be at least 21 years old to proceed for the application."
+      },
+      {
+        "cnt": 676,
+        "reason": "email check failed"
+      },
+      {
+        "cnt": 604,
+        "reason": "FINTREE FI rejection flag passed - 400: PAN Name Mismatch failed"
+      },
+      {
+        "cnt": 587,
+        "reason": "Aadhaar DOB Mismatch"
+      },
+      {
+        "cnt": 393,
+        "reason": "Age validation failed: You must be at most 58 years old to proceed for the application."
+      },
+      {
+        "cnt": 368,
+        "reason": "400: PAN Name Mismatch failed"
+      },
+      {
+        "cnt": 249,
+        "reason": "Not eligible"
+      },
+      {
+        "cnt": 248,
+        "reason": "400: PAN verification failed: Invalid PAN failed"
+      }
+    ],
+    "rejection_rate": 10.7,
+    "top_reason": "Approved amount not found.",
+    "total_rejected": 43415,
+    "total_workflows": 404241
+  },
+  "cacheable": true,
+  "comparable": {
+    "by_entity": [
+      {
+        "cnt": 21018,
+        "entity": "FINTREE FINANCE PRIVATE LIMITED"
+      },
+      {
+        "cnt": 18438,
+        "entity": "quickmoney"
+      },
+      {
+        "cnt": 3632,
+        "entity": "RULOANS FINANCIAL SERVICES P LTD"
+      },
+      {
+        "cnt": 249,
+        "entity": "rapid_money"
+      },
+      {
+        "cnt": 78,
+        "entity": "ruloans"
+      }
+    ],
+    "by_stage": [
+      {
+        "cnt": 24267,
+        "stage": "address_submission"
+      },
+      {
+        "cnt": 14935,
+        "stage": "pan_verification"
+      },
+      {
+        "cnt": 2324,
+        "stage": "credit_queue"
+      },
+      {
+        "cnt": 908,
+        "stage": "ekyc_ckyc"
+      },
+      {
+        "cnt": 535,
+        "stage": "professional_details"
+      },
+      {
+        "cnt": 263,
+        "stage": "bank_details"
+      },
+      {
+        "cnt": 93,
+        "stage": "disbursement"
+      },
+      {
+        "cnt": 25,
+        "stage": "loan_application"
+      },
+      {
+        "cnt": 24,
+        "stage": "selfie_match"
+      },
+      {
+        "cnt": 21,
+        "stage": "pdq_check"
+      },
+      {
+        "cnt": 17,
+        "stage": "assessment_fee_payment"
+      },
+      {
+        "cnt": 3,
+        "stage": "enach_mandate"
+      }
+    ],
+    "distinct_entities": 5,
+    "distinct_reasons": 115,
+    "monthly": [
+      {
+        "month": "2026-09",
+        "rejected": 11778,
+        "rejection_rate": 12.4,
+        "total": 95064
+      },
+      {
+        "month": "2026-10",
+        "rejected": 31637,
+        "rejection_rate": 10.2,
+        "total": 309177
+      }
+    ],
+    "reasons": [
+      {
+        "cnt": 23190,
+        "reason": "Approved amount not found."
+      },
+      {
+        "cnt": 6258,
+        "reason": "pan verification failed"
+      },
+      {
+        "cnt": 1653,
+        "reason": "Profile Mismatch"
+      },
+      {
+        "cnt": 1560,
+        "reason": "pincode is blacklisted"
+      },
+      {
+        "cnt": 1545,
+        "reason": "FINTREE FI rejection flag passed - email check failed"
+      },
+      {
+        "cnt": 1538,
+        "reason": "Loan rejected by lender"
+      },
+      {
+        "cnt": 1374,
+        "reason": "user found in Rapid Money - Not eligible"
+      },
+      {
+        "cnt": 1220,
+        "reason": "Age validation failed: You must be at least 21 years old to proceed for the application."
+      },
+      {
+        "cnt": 676,
+        "reason": "email check failed"
+      },
+      {
+        "cnt": 604,
+        "reason": "FINTREE FI rejection flag passed - 400: PAN Name Mismatch failed"
+      },
+      {
+        "cnt": 587,
+        "reason": "Aadhaar DOB Mismatch"
+      },
+      {
+        "cnt": 393,
+        "reason": "Age validation failed: You must be at most 58 years old to proceed for the application."
+      },
+      {
+        "cnt": 368,
+        "reason": "400: PAN Name Mismatch failed"
+      },
+      {
+        "cnt": 249,
+        "reason": "Not eligible"
+      },
+      {
+        "cnt": 248,
+        "reason": "400: PAN verification failed: Invalid PAN failed"
+      }
+    ],
+    "rejection_rate": 10.7,
+    "top_reason": "Approved amount not found.",
+    "total_rejected": 43415,
+    "total_workflows": 404241
+  },
+  "content_type": "application/json",
+  "path": "/api/rejections/summary",
+  "query": {},
+  "status": 200,
+  "tier": "normalized"
+}

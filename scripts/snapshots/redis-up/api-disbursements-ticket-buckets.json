@@ -1,0 +1,68 @@
+{
+  "body": [
+    {
+      "bucket": "<3K",
+      "cnt": 0
+    },
+    {
+      "bucket": "3-5K",
+      "cnt": 0
+    },
+    {
+      "bucket": "5-10K",
+      "cnt": 7635
+    },
+    {
+      "bucket": "10-15K",
+      "cnt": 2
+    },
+    {
+      "bucket": "15-20K",
+      "cnt": 0
+    },
+    {
+      "bucket": "20-50K",
+      "cnt": 0
+    },
+    {
+      "bucket": "50K+",
+      "cnt": 0
+    }
+  ],
+  "cacheable": false,
+  "comparable": [
+    {
+      "bucket": "<3K",
+      "cnt": 0
+    },
+    {
+      "bucket": "3-5K",
+      "cnt": 0
+    },
+    {
+      "bucket": "5-10K",
+      "cnt": 7635
+    },
+    {
+      "bucket": "10-15K",
+      "cnt": 2
+    },
+    {
+      "bucket": "15-20K",
+      "cnt": 0
+    },
+    {
+      "bucket": "20-50K",
+      "cnt": 0
+    },
+    {
+      "bucket": "50K+",
+      "cnt": 0
+    }
+  ],
+  "content_type": "application/json",
+  "path": "/api/disbursements/ticket-buckets",
+  "query": {},
+  "status": 200,
+  "tier": "raw"
+}

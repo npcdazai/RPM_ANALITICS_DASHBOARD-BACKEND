@@ -1,0 +1,33 @@
+{
+  "body": {
+    "agreement_signed": 0,
+    "bank_details": 0,
+    "disbursed": 0,
+    "enach_done": 0,
+    "fees_paid": 0,
+    "kyc_initiated": 0,
+    "kyc_verified": 0,
+    "loans_applied": 0,
+    "signups": 0
+  },
+  "cacheable": true,
+  "comparable": {
+    "agreement_signed": 0,
+    "bank_details": 0,
+    "disbursed": 0,
+    "enach_done": 0,
+    "fees_paid": 0,
+    "kyc_initiated": 0,
+    "kyc_verified": 0,
+    "loans_applied": 0,
+    "signups": 0
+  },
+  "content_type": "application/json",
+  "path": "/api/funnel/counts",
+  "query": {
+    "date_from": "2025-01-01",
+    "date_to": "2025-01-31"
+  },
+  "status": 200,
+  "tier": "normalized"
+}

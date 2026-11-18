@@ -1,0 +1,20 @@
+{
+  "body": [
+    {
+      "cnt": 303214,
+      "status": "Unknown"
+    }
+  ],
+  "cacheable": false,
+  "comparable": [
+    {
+      "cnt": 303214,
+      "status": "Unknown"
+    }
+  ],
+  "content_type": "application/json",
+  "path": "/api/credit/verification-status",
+  "query": {},
+  "status": 200,
+  "tier": "raw"
+}

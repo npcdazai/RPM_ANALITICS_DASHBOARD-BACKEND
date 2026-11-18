@@ -1,0 +1,4 @@
+{
+  "_comment": "Copy this file to .golden.local.json and fill in a real customer_id. The harness skips /api/branch/user/{customer_id} if this file is missing or the key is empty — that is fine for a first run but not for verify.",
+  "customer_id": "CUST20264007938"
+}

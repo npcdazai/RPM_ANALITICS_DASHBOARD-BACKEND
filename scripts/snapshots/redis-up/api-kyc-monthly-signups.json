@@ -1,0 +1,36 @@
+{
+  "body": [
+    {
+      "cnt": 6,
+      "month": "2025-07"
+    },
+    {
+      "cnt": 94757,
+      "month": "2026-09"
+    },
+    {
+      "cnt": 308184,
+      "month": "2026-10"
+    }
+  ],
+  "cacheable": false,
+  "comparable": [
+    {
+      "cnt": 6,
+      "month": "2025-07"
+    },
+    {
+      "cnt": 94757,
+      "month": "2026-09"
+    },
+    {
+      "cnt": 308184,
+      "month": "2026-10"
+    }
+  ],
+  "content_type": "application/json",
+  "path": "/api/kyc/monthly-signups",
+  "query": {},
+  "status": 200,
+  "tier": "normalized"
+}

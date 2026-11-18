@@ -1,0 +1,16 @@
+# >=0.115.3 so starlette resolves to >=0.40, which fixes CVE-2024-47874: a
+# multipart form could be buffered without limit and OOM the worker. This
+# service takes file uploads, so it is directly exposed.
+fastapi>=0.115.3,<0.116
+# >=0.30.2: 0.30.0/0.30.1 could orphan workers on reload/shutdown, leaking the
+# processes and every Postgres connection they held. Pinning the floor, not the
+# exact version, so security patches land without an edit.
+uvicorn[standard]>=0.30.2,<0.36
+psycopg2-binary>=2.9.10
+python-dotenv==1.0.1
+python-multipart>=0.0.9
+pyjwt>=2.8.0
+duckdb>=1.0.0
+openpyxl>=3.1.0
+requests>=2.31.0
+redis>=5.0.0

@@ -1,0 +1,132 @@
+{
+  "body": [
+    {
+      "cnt": 235289,
+      "step": "assessment_fee_payment"
+    },
+    {
+      "cnt": 99720,
+      "step": "personal_details"
+    },
+    {
+      "cnt": 27140,
+      "step": "address_submission"
+    },
+    {
+      "cnt": 17587,
+      "step": "pan_verification"
+    },
+    {
+      "cnt": 7862,
+      "step": "disbursement"
+    },
+    {
+      "cnt": 6360,
+      "step": "ekyc_ckyc"
+    },
+    {
+      "cnt": 2851,
+      "step": "selfie_match"
+    },
+    {
+      "cnt": 2329,
+      "step": "credit_queue"
+    },
+    {
+      "cnt": 2001,
+      "step": "loan_application"
+    },
+    {
+      "cnt": 1398,
+      "step": "professional_details"
+    },
+    {
+      "cnt": 934,
+      "step": "enach_mandate"
+    },
+    {
+      "cnt": 539,
+      "step": "bank_details"
+    },
+    {
+      "cnt": 177,
+      "step": "agreement_signing"
+    },
+    {
+      "cnt": 45,
+      "step": "pdq_check"
+    },
+    {
+      "cnt": 7,
+      "step": "login_signup"
+    }
+  ],
+  "cacheable": false,
+  "comparable": [
+    {
+      "cnt": 235289,
+      "step": "assessment_fee_payment"
+    },
+    {
+      "cnt": 99720,
+      "step": "personal_details"
+    },
+    {
+      "cnt": 27140,
+      "step": "address_submission"
+    },
+    {
+      "cnt": 17587,
+      "step": "pan_verification"
+    },
+    {
+      "cnt": 7862,
+      "step": "disbursement"
+    },
+    {
+      "cnt": 6360,
+      "step": "ekyc_ckyc"
+    },
+    {
+      "cnt": 2851,
+      "step": "selfie_match"
+    },
+    {
+      "cnt": 2329,
+      "step": "credit_queue"
+    },
+    {
+      "cnt": 2001,
+      "step": "loan_application"
+    },
+    {
+      "cnt": 1398,
+      "step": "professional_details"
+    },
+    {
+      "cnt": 934,
+      "step": "enach_mandate"
+    },
+    {
+      "cnt": 539,
+      "step": "bank_details"
+    },
+    {
+      "cnt": 177,
+      "step": "agreement_signing"
+    },
+    {
+      "cnt": 45,
+      "step": "pdq_check"
+    },
+    {
+      "cnt": 7,
+      "step": "login_signup"
+    }
+  ],
+  "content_type": "application/json",
+  "path": "/api/dropoff/current-steps",
+  "query": {},
+  "status": 200,
+  "tier": "raw"
+}

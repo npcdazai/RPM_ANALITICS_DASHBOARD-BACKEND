@@ -1,0 +1,22 @@
+{
+  "body": {
+    "avg_fee": 97.48,
+    "fee_rate": 17.2,
+    "total_fees_amt": 6749089.0,
+    "total_fees_count": 69239,
+    "total_signups": 402947
+  },
+  "cacheable": true,
+  "comparable": {
+    "avg_fee": 97.48,
+    "fee_rate": 17.2,
+    "total_fees_amt": 6749089.0,
+    "total_fees_count": 69239,
+    "total_signups": 402947
+  },
+  "content_type": "application/json",
+  "path": "/api/fees/kpis",
+  "query": {},
+  "status": 200,
+  "tier": "normalized"
+}

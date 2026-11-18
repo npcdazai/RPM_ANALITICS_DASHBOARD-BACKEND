@@ -1,0 +1,54 @@
+{
+  "body": [
+    {
+      "fees_paid": 0,
+      "kyc": 0,
+      "loans": 0,
+      "month": "2025-07",
+      "signups": 6
+    },
+    {
+      "fees_paid": 18894,
+      "kyc": 76714,
+      "loans": 2412,
+      "month": "2026-09",
+      "signups": 94757
+    },
+    {
+      "fees_paid": 50346,
+      "kyc": 227803,
+      "loans": 7165,
+      "month": "2026-10",
+      "signups": 308186
+    }
+  ],
+  "cacheable": false,
+  "comparable": [
+    {
+      "fees_paid": 0,
+      "kyc": 0,
+      "loans": 0,
+      "month": "2025-07",
+      "signups": 6
+    },
+    {
+      "fees_paid": 18894,
+      "kyc": 76714,
+      "loans": 2412,
+      "month": "2026-09",
+      "signups": 94757
+    },
+    {
+      "fees_paid": 50346,
+      "kyc": 227803,
+      "loans": 7165,
+      "month": "2026-10",
+      "signups": 308186
+    }
+  ],
+  "content_type": "application/json",
+  "path": "/api/funnel/monthly",
+  "query": {},
+  "status": 200,
+  "tier": "normalized"
+}

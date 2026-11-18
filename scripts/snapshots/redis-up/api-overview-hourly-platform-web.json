@@ -1,0 +1,144 @@
+{
+  "body": [
+    {
+      "hour": 0,
+      "today": 89,
+      "yesterday": 86
+    },
+    {
+      "hour": 1,
+      "today": 61,
+      "yesterday": 48
+    },
+    {
+      "hour": 2,
+      "today": 38,
+      "yesterday": 30
+    },
+    {
+      "hour": 3,
+      "today": 21,
+      "yesterday": 21
+    },
+    {
+      "hour": 4,
+      "today": 23,
+      "yesterday": 16
+    },
+    {
+      "hour": 5,
+      "today": 49,
+      "yesterday": 27
+    },
+    {
+      "hour": 6,
+      "today": 101,
+      "yesterday": 41
+    },
+    {
+      "hour": 7,
+      "today": 181,
+      "yesterday": 126
+    },
+    {
+      "hour": 8,
+      "today": 203,
+      "yesterday": 151
+    },
+    {
+      "hour": 9,
+      "today": 558,
+      "yesterday": 179
+    },
+    {
+      "hour": 10,
+      "today": 388,
+      "yesterday": 639
+    },
+    {
+      "hour": 11,
+      "today": 1098,
+      "yesterday": 842
+    },
+    {
+      "hour": 12,
+      "today": 1286,
+      "yesterday": 549
+    },
+    {
+      "hour": 13,
+      "today": 568,
+      "yesterday": 372
+    },
+    {
+      "hour": 14,
+      "today": 341,
+      "yesterday": 258
+    },
+    {
+      "hour": 15,
+      "today": 284,
+      "yesterday": 226
+    },
+    {
+      "hour": 16,
+      "today": 1345,
+      "yesterday": 784
+    },
+    {
+      "hour": 17,
+      "today": 1839,
+      "yesterday": 769
+    },
+    {
+      "hour": 18,
+      "today": 1496,
+      "yesterday": 1480
+    },
+    {
+      "hour": 19,
+      "today": 809,
+      "yesterday": 1540
+    },
+    {
+      "hour": 20,
+      "today": 566,
+      "yesterday": 594
+    },
+    {
+      "hour": 21,
+      "today": 370,
+      "yesterday": 444
+    },
+    {
+      "hour": 22,
+      "today": 275,
+      "yesterday": 270
+    },
+    {
+      "hour": 23,
+      "today": 52,
+      "yesterday": 156
+    }
+  ],
+  "cacheable": true,
+  "comparable": {
+    "__t": "list",
+    "elem": {
+      "__t": "dict",
+      "keys": {
+        "hour": "int",
+        "today": "int",
+        "yesterday": "int"
+      }
+    },
+    "size": "many"
+  },
+  "content_type": "application/json",
+  "path": "/api/overview/hourly",
+  "query": {
+    "platform": "web"
+  },
+  "status": 200,
+  "tier": "structural"
+}

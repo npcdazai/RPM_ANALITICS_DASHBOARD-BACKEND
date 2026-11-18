@@ -1,0 +1,194 @@
+{
+  "body": [
+    {
+      "hour": 0,
+      "today": 20,
+      "today_amt": 1980.0,
+      "yesterday": 15,
+      "yesterday_amt": 1485.0
+    },
+    {
+      "hour": 1,
+      "today": 10,
+      "today_amt": 990.0,
+      "yesterday": 11,
+      "yesterday_amt": 1089.0
+    },
+    {
+      "hour": 2,
+      "today": 7,
+      "today_amt": 693.0,
+      "yesterday": 4,
+      "yesterday_amt": 396.0
+    },
+    {
+      "hour": 3,
+      "today": 4,
+      "today_amt": 396.0,
+      "yesterday": 8,
+      "yesterday_amt": 792.0
+    },
+    {
+      "hour": 4,
+      "today": 4,
+      "today_amt": 396.0,
+      "yesterday": 1,
+      "yesterday_amt": 99.0
+    },
+    {
+      "hour": 5,
+      "today": 9,
+      "today_amt": 891.0,
+      "yesterday": 4,
+      "yesterday_amt": 396.0
+    },
+    {
+      "hour": 6,
+      "today": 22,
+      "today_amt": 2178.0,
+      "yesterday": 14,
+      "yesterday_amt": 1386.0
+    },
+    {
+      "hour": 7,
+      "today": 38,
+      "today_amt": 3762.0,
+      "yesterday": 21,
+      "yesterday_amt": 2079.0
+    },
+    {
+      "hour": 8,
+      "today": 38,
+      "today_amt": 3762.0,
+      "yesterday": 29,
+      "yesterday_amt": 2871.0
+    },
+    {
+      "hour": 9,
+      "today": 71,
+      "today_amt": 7029.0,
+      "yesterday": 50,
+      "yesterday_amt": 4950.0
+    },
+    {
+      "hour": 10,
+      "today": 152,
+      "today_amt": 15048.0,
+      "yesterday": 134,
+      "yesterday_amt": 13266.0
+    },
+    {
+      "hour": 11,
+      "today": 117,
+      "today_amt": 11583.0,
+      "yesterday": 205,
+      "yesterday_amt": 20295.0
+    },
+    {
+      "hour": 12,
+      "today": 154,
+      "today_amt": 15246.0,
+      "yesterday": 158,
+      "yesterday_amt": 15642.0
+    },
+    {
+      "hour": 13,
+      "today": 96,
+      "today_amt": 9504.0,
+      "yesterday": 119,
+      "yesterday_amt": 11781.0
+    },
+    {
+      "hour": 14,
+      "today": 46,
+      "today_amt": 4554.0,
+      "yesterday": 73,
+      "yesterday_amt": 7227.0
+    },
+    {
+      "hour": 15,
+      "today": 57,
+      "today_amt": 5643.0,
+      "yesterday": 74,
+      "yesterday_amt": 7326.0
+    },
+    {
+      "hour": 16,
+      "today": 116,
+      "today_amt": 11484.0,
+      "yesterday": 86,
+      "yesterday_amt": 8514.0
+    },
+    {
+      "hour": 17,
+      "today": 143,
+      "today_amt": 14157.0,
+      "yesterday": 75,
+      "yesterday_amt": 7425.0
+    },
+    {
+      "hour": 18,
+      "today": 208,
+      "today_amt": 20592.0,
+      "yesterday": 116,
+      "yesterday_amt": 11484.0
+    },
+    {
+      "hour": 19,
+      "today": 210,
+      "today_amt": 20790.0,
+      "yesterday": 143,
+      "yesterday_amt": 14157.0
+    },
+    {
+      "hour": 20,
+      "today": 118,
+      "today_amt": 11682.0,
+      "yesterday": 148,
+      "yesterday_amt": 14652.0
+    },
+    {
+      "hour": 21,
+      "today": 72,
+      "today_amt": 7126.0,
+      "yesterday": 91,
+      "yesterday_amt": 9009.0
+    },
+    {
+      "hour": 22,
+      "today": 63,
+      "today_amt": 6237.0,
+      "yesterday": 64,
+      "yesterday_amt": 6336.0
+    },
+    {
+      "hour": 23,
+      "today": 10,
+      "today_amt": 990.0,
+      "yesterday": 25,
+      "yesterday_amt": 2475.0
+    }
+  ],
+  "cacheable": true,
+  "comparable": {
+    "__t": "list",
+    "elem": {
+      "__t": "dict",
+      "keys": {
+        "hour": "int",
+        "today": "int",
+        "today_amt": "float",
+        "yesterday": "int",
+        "yesterday_amt": "float"
+      }
+    },
+    "size": "many"
+  },
+  "content_type": "application/json",
+  "path": "/api/overview/hourly-fees",
+  "query": {
+    "platform": "all"
+  },
+  "status": 200,
+  "tier": "structural"
+}

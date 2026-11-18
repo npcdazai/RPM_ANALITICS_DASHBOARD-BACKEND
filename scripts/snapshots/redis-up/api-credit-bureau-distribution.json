@@ -1,0 +1,20 @@
+{
+  "body": [
+    {
+      "bureau": "CIBIL",
+      "cnt": 303212
+    }
+  ],
+  "cacheable": false,
+  "comparable": [
+    {
+      "bureau": "CIBIL",
+      "cnt": 303212
+    }
+  ],
+  "content_type": "application/json",
+  "path": "/api/credit/bureau-distribution",
+  "query": {},
+  "status": 200,
+  "tier": "raw"
+}

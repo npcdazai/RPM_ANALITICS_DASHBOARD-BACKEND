@@ -1,0 +1,31 @@
+{
+  "body": [
+    {
+      "hour": 5,
+      "today": 267,
+      "today_amt": 1391000.0,
+      "yesterday": 53,
+      "yesterday_amt": 343000.0
+    }
+  ],
+  "cacheable": true,
+  "comparable": {
+    "__t": "list",
+    "elem": {
+      "__t": "dict",
+      "keys": {
+        "hour": "int",
+        "today": "int",
+        "today_amt": "float",
+        "yesterday": "int",
+        "yesterday_amt": "float"
+      }
+    },
+    "size": "1"
+  },
+  "content_type": "application/json",
+  "path": "/api/disbursements/hourly",
+  "query": {},
+  "status": 200,
+  "tier": "structural"
+}

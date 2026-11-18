@@ -1,0 +1,32 @@
+{
+  "body": {
+    "disbursals": 0,
+    "disbursals_amt": 0.0,
+    "fees": 0,
+    "fees_amt": 0.0,
+    "profiles": 0,
+    "repayments": 0,
+    "repayments_amt": 0.0,
+    "signups": 0
+  },
+  "cacheable": true,
+  "comparable": {
+    "disbursals": 0,
+    "disbursals_amt": 0.0,
+    "fees": 0,
+    "fees_amt": 0.0,
+    "profiles": 0,
+    "repayments": 0,
+    "repayments_amt": 0.0,
+    "signups": 0
+  },
+  "content_type": "application/json",
+  "path": "/api/overview/range",
+  "query": {
+    "date_from": "2025-01-01",
+    "date_to": "2025-01-31",
+    "platform": "web"
+  },
+  "status": 200,
+  "tier": "raw"
+}

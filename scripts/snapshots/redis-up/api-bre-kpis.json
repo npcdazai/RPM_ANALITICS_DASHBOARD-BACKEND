@@ -1,0 +1,28 @@
+{
+  "body": {
+    "approval_rate": 0.0,
+    "approved": 0,
+    "avg_limit": 0,
+    "avg_processing": 145,
+    "avg_red_flags": 0.06,
+    "manual_review": 0,
+    "rejected": 0,
+    "total": 9577
+  },
+  "cacheable": false,
+  "comparable": {
+    "approval_rate": 0.0,
+    "approved": 0,
+    "avg_limit": 0,
+    "avg_processing": 145,
+    "avg_red_flags": 0.06,
+    "manual_review": 0,
+    "rejected": 0,
+    "total": 9577
+  },
+  "content_type": "application/json",
+  "path": "/api/bre/kpis",
+  "query": {},
+  "status": 200,
+  "tier": "normalized"
+}

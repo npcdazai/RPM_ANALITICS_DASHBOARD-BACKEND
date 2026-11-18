@@ -1,0 +1,36 @@
+{
+  "body": [
+    {
+      "approved": 0,
+      "month": "2026-09",
+      "rejected": 0,
+      "total": 2412
+    },
+    {
+      "approved": 0,
+      "month": "2026-10",
+      "rejected": 0,
+      "total": 7165
+    }
+  ],
+  "cacheable": false,
+  "comparable": [
+    {
+      "approved": 0,
+      "month": "2026-09",
+      "rejected": 0,
+      "total": 2412
+    },
+    {
+      "approved": 0,
+      "month": "2026-10",
+      "rejected": 0,
+      "total": 7165
+    }
+  ],
+  "content_type": "application/json",
+  "path": "/api/bre/monthly-trend",
+  "query": {},
+  "status": 200,
+  "tier": "normalized"
+}

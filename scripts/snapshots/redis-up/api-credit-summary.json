@@ -1,0 +1,188 @@
+{
+  "body": {
+    "avg_score": 0,
+    "bureau_distribution": [
+      {
+        "bureau": "CIBIL",
+        "cnt": 303212
+      }
+    ],
+    "bureau_scores": [],
+    "good_count": 0,
+    "good_pct": 0,
+    "median_score": 0,
+    "monthly_quality": [],
+    "monthly_trend": [],
+    "score_buckets": [
+      {
+        "bucket": "<300",
+        "count": 0
+      },
+      {
+        "bucket": "300-500",
+        "count": 0
+      },
+      {
+        "bucket": "500-650",
+        "count": 0
+      },
+      {
+        "bucket": "650-700",
+        "count": 0
+      },
+      {
+        "bucket": "700-750",
+        "count": 0
+      },
+      {
+        "bucket": "750-800",
+        "count": 0
+      },
+      {
+        "bucket": "800-900",
+        "count": 0
+      },
+      {
+        "bucket": "900+",
+        "count": 0
+      }
+    ],
+    "score_histogram": [
+      {
+        "count": 0,
+        "range": "0-300"
+      },
+      {
+        "count": 0,
+        "range": "300-400"
+      },
+      {
+        "count": 0,
+        "range": "400-500"
+      },
+      {
+        "count": 0,
+        "range": "500-600"
+      },
+      {
+        "count": 0,
+        "range": "600-700"
+      },
+      {
+        "count": 0,
+        "range": "700-800"
+      },
+      {
+        "count": 0,
+        "range": "800-900"
+      },
+      {
+        "count": 0,
+        "range": "900+"
+      }
+    ],
+    "total_checks": 303212,
+    "verification_status": [
+      {
+        "cnt": 303212,
+        "status": "Unknown"
+      }
+    ]
+  },
+  "cacheable": false,
+  "comparable": {
+    "avg_score": 0,
+    "bureau_distribution": [
+      {
+        "bureau": "CIBIL",
+        "cnt": 303212
+      }
+    ],
+    "bureau_scores": [],
+    "good_count": 0,
+    "good_pct": 0,
+    "median_score": 0,
+    "monthly_quality": [],
+    "monthly_trend": [],
+    "score_buckets": [
+      {
+        "bucket": "<300",
+        "count": 0
+      },
+      {
+        "bucket": "300-500",
+        "count": 0
+      },
+      {
+        "bucket": "500-650",
+        "count": 0
+      },
+      {
+        "bucket": "650-700",
+        "count": 0
+      },
+      {
+        "bucket": "700-750",
+        "count": 0
+      },
+      {
+        "bucket": "750-800",
+        "count": 0
+      },
+      {
+        "bucket": "800-900",
+        "count": 0
+      },
+      {
+        "bucket": "900+",
+        "count": 0
+      }
+    ],
+    "score_histogram": [
+      {
+        "count": 0,
+        "range": "0-300"
+      },
+      {
+        "count": 0,
+        "range": "300-400"
+      },
+      {
+        "count": 0,
+        "range": "400-500"
+      },
+      {
+        "count": 0,
+        "range": "500-600"
+      },
+      {
+        "count": 0,
+        "range": "600-700"
+      },
+      {
+        "count": 0,
+        "range": "700-800"
+      },
+      {
+        "count": 0,
+        "range": "800-900"
+      },
+      {
+        "count": 0,
+        "range": "900+"
+      }
+    ],
+    "total_checks": 303212,
+    "verification_status": [
+      {
+        "cnt": 303212,
+        "status": "Unknown"
+      }
+    ]
+  },
+  "content_type": "application/json",
+  "path": "/api/credit/summary",
+  "query": {},
+  "status": 200,
+  "tier": "raw"
+}

@@ -1,0 +1,318 @@
+"""Overview — SQL only. See docs/architecture/three-layer-refactor.md §5.
+
+Each fetch takes pre-built SQL fragments produced by the service (platform
+CTEs, platform filter clauses, interpolated date clauses). Repo never builds
+dates or calls platform_cte / pf_users — those stay in services/overview.py
+so the SQL side has no datetime / domain dependencies.
+"""
+from app.core.database import run_query
+
+
+def fetch_kpis(cte: str, pf_ph: str, pf_uid: str, pf_lid: str) -> dict:
+    return run_query(f"""
+        {cte}
+        SELECT
+            (SELECT COUNT(*) FROM core_users WHERE 1=1 {pf_ph}) AS total_signups,
+            (SELECT COUNT(*) FROM kyc_profiles WHERE 1=1 {pf_uid}) AS total_kyc,
+            (SELECT COUNT(*) FROM billing_assessment_fees
+             WHERE assessment_fee_confirmed = true AND processing_fee_paid_at IS NOT NULL {pf_uid}) AS total_fees,
+            (SELECT COALESCE(SUM(assessment_fee_amount), 0) FROM billing_assessment_fees
+             WHERE assessment_fee_confirmed = true AND processing_fee_paid_at IS NOT NULL {pf_uid}) AS total_fees_amt,
+            (SELECT COUNT(*) FROM lending_loan_disbursements
+             WHERE status = 'completed' AND disbursed_at IS NOT NULL {pf_lid}) AS total_disb,
+            (SELECT COALESCE(SUM(amount), 0) FROM lending_loan_disbursements
+             WHERE status = 'completed' AND disbursed_at IS NOT NULL {pf_lid}) AS total_disb_amt,
+            (SELECT COALESCE(SUM(net_disbursed_amount), 0) FROM lending_loan_disbursements
+             WHERE status = 'completed' AND disbursed_at IS NOT NULL {pf_lid}) AS total_net,
+            (SELECT COUNT(*) FROM lending_loan_disbursements
+             WHERE status='pending' {pf_lid}) AS pending
+    """)[0]
+
+
+def fetch_hourly(pfu: str) -> list[dict]:
+    return run_query(f"""
+        SELECT
+            EXTRACT(HOUR FROM created_at) AS hour,
+            COUNT(*) FILTER (WHERE created_at >= CURRENT_DATE) AS today,
+            COUNT(*) FILTER (WHERE created_at >= CURRENT_DATE - INTERVAL '1 day'
+                               AND created_at < CURRENT_DATE) AS yesterday
+        FROM core_users
+        WHERE created_at >= CURRENT_DATE - INTERVAL '1 day' {pfu}
+        GROUP BY 1 ORDER BY 1
+    """)
+
+
+def fetch_hourly_fees(cte: str, pf_uid: str) -> list[dict]:
+    return run_query(f"""
+        {cte}
+        SELECT
+            EXTRACT(HOUR FROM processing_fee_paid_at) AS hour,
+            COUNT(*) FILTER (WHERE processing_fee_paid_at >= CURRENT_DATE) AS today,
+            COUNT(*) FILTER (WHERE processing_fee_paid_at >= CURRENT_DATE - INTERVAL '1 day'
+                               AND processing_fee_paid_at < CURRENT_DATE) AS yesterday,
+            COALESCE(SUM(assessment_fee_amount) FILTER (WHERE processing_fee_paid_at >= CURRENT_DATE), 0) AS today_amt,
+            COALESCE(SUM(assessment_fee_amount) FILTER (
+                WHERE processing_fee_paid_at >= CURRENT_DATE - INTERVAL '1 day'
+                  AND processing_fee_paid_at < CURRENT_DATE), 0) AS yesterday_amt
+        FROM billing_assessment_fees
+        WHERE assessment_fee_confirmed = true
+          AND processing_fee_paid_at >= CURRENT_DATE - INTERVAL '1 day' {pf_uid}
+        GROUP BY 1 ORDER BY 1
+    """)
+
+
+def fetch_today(full_cte: str, pf_ph: str, pf_uid: str, pf_lid: str) -> dict:
+    """`full_cte` already includes all the WITH … (no WITH keyword if cte was
+    empty, with WITH if the service wrapped it; service owns that join)."""
+    return run_query(f"""
+        {full_cte}
+        SELECT
+            (SELECT COUNT(*) FROM core_users
+             WHERE created_at >= CURRENT_DATE {pf_ph}) AS today_signups,
+            (SELECT COUNT(*) FROM core_users
+             WHERE created_at >= CURRENT_DATE - INTERVAL '1 day' AND created_at < CURRENT_DATE {pf_ph}) AS yesterday_signups,
+            (SELECT COUNT(*) FROM kyc_profiles
+             WHERE created_at >= CURRENT_DATE {pf_uid}) AS today_kyc,
+            (SELECT COUNT(*) FROM kyc_profiles
+             WHERE created_at >= CURRENT_DATE - INTERVAL '1 day' AND created_at < CURRENT_DATE {pf_uid}) AS yesterday_kyc,
+            (SELECT COUNT(*) FROM billing_assessment_fees
+             WHERE assessment_fee_confirmed = true AND processing_fee_paid_at >= CURRENT_DATE {pf_uid}) AS today_fees,
+            (SELECT COUNT(*) FROM billing_assessment_fees
+             WHERE assessment_fee_confirmed = true
+               AND processing_fee_paid_at >= CURRENT_DATE - INTERVAL '1 day'
+               AND processing_fee_paid_at < CURRENT_DATE {pf_uid}) AS yesterday_fees,
+            (SELECT COALESCE(SUM(assessment_fee_amount), 0) FROM billing_assessment_fees
+             WHERE assessment_fee_confirmed = true AND processing_fee_paid_at >= CURRENT_DATE {pf_uid}) AS today_fees_amt,
+            (SELECT COALESCE(SUM(assessment_fee_amount), 0) FROM billing_assessment_fees
+             WHERE assessment_fee_confirmed = true
+               AND processing_fee_paid_at >= CURRENT_DATE - INTERVAL '1 day'
+               AND processing_fee_paid_at < CURRENT_DATE {pf_uid}) AS yesterday_fees_amt,
+            (SELECT COUNT(*) FROM lending_loan_disbursements
+             WHERE status = 'completed' AND disbursed_at >= CURRENT_DATE {pf_lid}) AS today_disb,
+            (SELECT COUNT(*) FROM lending_loan_disbursements
+             WHERE status = 'completed'
+               AND disbursed_at >= CURRENT_DATE - INTERVAL '1 day'
+               AND disbursed_at < CURRENT_DATE {pf_lid}) AS yesterday_disb,
+            (SELECT COALESCE(SUM(amount), 0) FROM lending_loan_disbursements
+             WHERE status = 'completed' AND disbursed_at >= CURRENT_DATE {pf_lid}) AS today_disb_amt,
+            (SELECT COALESCE(SUM(amount), 0) FROM lending_loan_disbursements
+             WHERE status = 'completed'
+               AND disbursed_at >= CURRENT_DATE - INTERVAL '1 day'
+               AND disbursed_at < CURRENT_DATE {pf_lid}) AS yesterday_disb_amt,
+            (SELECT COUNT(*) FILTER (WHERE rn = 1 AND disbursed_at >= CURRENT_DATE) FROM _disb_filtered) AS today_disb_fresh,
+            (SELECT COUNT(*) FILTER (WHERE rn != 1 AND disbursed_at >= CURRENT_DATE) FROM _disb_filtered) AS today_disb_repeat,
+            (SELECT COALESCE(SUM(amount) FILTER (WHERE rn = 1 AND disbursed_at >= CURRENT_DATE), 0) FROM _disb_filtered) AS today_disb_fresh_amt,
+            (SELECT COALESCE(SUM(amount) FILTER (WHERE rn != 1 AND disbursed_at >= CURRENT_DATE), 0) FROM _disb_filtered) AS today_disb_repeat_amt,
+            (SELECT COUNT(*) FILTER (WHERE rn = 1 AND disbursed_at >= CURRENT_DATE - INTERVAL '1 day' AND disbursed_at < CURRENT_DATE) FROM _disb_filtered) AS yesterday_disb_fresh,
+            (SELECT COUNT(*) FILTER (WHERE rn != 1 AND disbursed_at >= CURRENT_DATE - INTERVAL '1 day' AND disbursed_at < CURRENT_DATE) FROM _disb_filtered) AS yesterday_disb_repeat,
+            (SELECT COALESCE(SUM(amount) FILTER (WHERE rn = 1 AND disbursed_at >= CURRENT_DATE - INTERVAL '1 day' AND disbursed_at < CURRENT_DATE), 0) FROM _disb_filtered) AS yesterday_disb_fresh_amt,
+            (SELECT COALESCE(SUM(amount) FILTER (WHERE rn != 1 AND disbursed_at >= CURRENT_DATE - INTERVAL '1 day' AND disbursed_at < CURRENT_DATE), 0) FROM _disb_filtered) AS yesterday_disb_repeat_amt,
+            (SELECT today_repayments         FROM _rep) AS today_repayments,
+            (SELECT yesterday_repayments     FROM _rep) AS yesterday_repayments,
+            (SELECT today_repayments_amt     FROM _rep) AS today_repayments_amt,
+            (SELECT yesterday_repayments_amt FROM _rep) AS yesterday_repayments_amt,
+            (SELECT today_repayments_full    FROM _rep) AS today_repayments_full,
+            (SELECT today_repayments_partial FROM _rep) AS today_repayments_partial,
+            (SELECT today_latest_payment     FROM _rep) AS today_latest_payment,
+            (SELECT today_fees_first         FROM _fees) AS today_fees_first,
+            (SELECT today_fees_repeat        FROM _fees) AS today_fees_repeat,
+            (SELECT today_fees_first_amt     FROM _fees) AS today_fees_first_amt,
+            (SELECT today_fees_repeat_amt    FROM _fees) AS today_fees_repeat_amt,
+            (SELECT yesterday_fees_first     FROM _fees) AS yesterday_fees_first,
+            (SELECT yesterday_fees_repeat    FROM _fees) AS yesterday_fees_repeat,
+            (SELECT yesterday_fees_first_amt FROM _fees) AS yesterday_fees_first_amt,
+            (SELECT yesterday_fees_repeat_amt FROM _fees) AS yesterday_fees_repeat_amt
+    """)[0]
+
+
+_SQL_READY_FOR_DISBURSEMENT = """
+    WITH wf AS (
+        SELECT DISTINCT w.application_id
+        FROM journey_workflows w
+        WHERE w.current_step = 'disbursement'
+          AND w.overall_status = 'in_progress'
+          AND EXISTS (SELECT 1 FROM lending_loans l
+                      WHERE l.application_id = w.application_id)
+    )
+    SELECT COUNT(*) AS cnt, COALESCE(SUM(x.amt), 0) AS amt
+    FROM wf
+    LEFT JOIN LATERAL (
+        SELECT SUM(d.amount) AS amt
+        FROM lending_loans l
+        JOIN lending_loan_disbursements d
+               ON d.loan_id = l.loan_id AND d.status = 'pending'
+        WHERE l.application_id = wf.application_id
+    ) x ON TRUE
+"""
+
+
+def fetch_ready_for_disbursement() -> dict:
+    return run_query(_SQL_READY_FOR_DISBURSEMENT)[0]
+
+
+def fetch_range(cte: str, su_filter: str, kyc_filter: str,
+                fee_filter: str, dis_filter: str, rep_filter: str) -> dict:
+    return run_query(f"""
+        {cte}
+        SELECT
+            (SELECT COUNT(*) FROM core_users WHERE {su_filter}) AS signups,
+            (SELECT COUNT(*) FROM kyc_profiles WHERE {kyc_filter}) AS profiles,
+            (SELECT COUNT(*) FROM billing_assessment_fees WHERE {fee_filter}) AS fees,
+            (SELECT COALESCE(SUM(assessment_fee_amount), 0) FROM billing_assessment_fees WHERE {fee_filter}) AS fees_amt,
+            (SELECT COUNT(*) FROM lending_loan_disbursements WHERE {dis_filter}) AS disbursals,
+            (SELECT COALESCE(SUM(amount), 0) FROM lending_loan_disbursements WHERE {dis_filter}) AS disbursals_amt,
+            (SELECT COUNT(*) FROM billing_payments WHERE {rep_filter}) AS repayments,
+            (SELECT COALESCE(SUM(amount), 0) FROM billing_payments WHERE {rep_filter}) AS repayments_amt
+    """)[0]
+
+
+def fetch_platform_summary(d_su: str, d_rep: str, fee_lo: str, fee_hi: str) -> dict:
+    """The All/Web/App bifurcation query. See services for construction notes."""
+    return run_query(f"""
+        WITH
+        _fee_src AS (
+            SELECT
+                b.user_id,
+                b.kyc_id,
+                b.assessment_fee_amount AS payable_amount,
+                b.processing_fee_paid_at AS transaction_date,
+                CASE WHEN ROW_NUMBER() OVER (
+                    PARTITION BY b.user_id ORDER BY b.processing_fee_paid_at
+                ) = 1 THEN 0 ELSE 1 END AS repeat_count
+            FROM billing_assessment_fees b
+            WHERE b.assessment_fee_confirmed = true
+              AND b.processing_fee_paid_at IS NOT NULL
+        ),
+        _fee_win AS (
+            SELECT r.repeat_count, r.payable_amount, p.platform
+            FROM _fee_src r
+            LEFT JOIN LATERAL (
+                SELECT bp.platform
+                FROM billing_payments bp
+                WHERE bp.kyc_id = r.kyc_id
+                  AND bp.payment_type = 'assessment_fee'
+                  AND bp.status = 'completed'
+                ORDER BY bp.completed_at DESC NULLS LAST
+                LIMIT 1
+            ) p ON TRUE
+            WHERE r.transaction_date >= {fee_lo}
+              AND r.transaction_date < {fee_hi}
+        ),
+        _fee_breakdown AS (
+            SELECT
+                COUNT(*) FILTER (WHERE repeat_count = 0) AS fee_first_all,
+                COUNT(*) FILTER (WHERE repeat_count != 0) AS fee_repeat_all,
+                COALESCE(SUM(payable_amount) FILTER (WHERE repeat_count = 0), 0) AS fee_first_amt_all,
+                COALESCE(SUM(payable_amount) FILTER (WHERE repeat_count != 0), 0) AS fee_repeat_amt_all
+            FROM _fee_win
+        ),
+        _ranked_disbursements AS (
+            SELECT
+                l.customer_id,
+                d.loan_id,
+                d.amount,
+                d.disbursed_at,
+                ROW_NUMBER() OVER (
+                    PARTITION BY l.customer_id
+                    ORDER BY d.disbursed_at ASC
+                ) AS rn
+            FROM lending_loan_disbursements d
+            JOIN lending_loans l ON l.loan_id = d.loan_id
+            WHERE d.transaction_id IS NOT NULL
+        ),
+        _disb_breakdown AS (
+            SELECT
+                COUNT(*) AS disb_all,
+                COALESCE(SUM(amount), 0) AS disb_amt_all,
+                COUNT(*) FILTER (WHERE rn = 1) AS disb_first_all,
+                COALESCE(SUM(amount) FILTER (WHERE rn = 1), 0) AS disb_first_amt_all,
+                COUNT(*) FILTER (WHERE rn <> 1) AS disb_repeat_all,
+                COALESCE(SUM(amount) FILTER (WHERE rn <> 1), 0) AS disb_repeat_amt_all
+            FROM _ranked_disbursements r
+            WHERE r.disbursed_at >= {fee_lo}
+              AND r.disbursed_at < {fee_hi}
+        )
+        SELECT
+            (SELECT COUNT(*) FROM core_users WHERE {d_su}) AS su_all,
+            (SELECT COUNT(*) FROM core_users
+              WHERE {d_su} AND platform = 'web') AS su_web,
+            (SELECT COUNT(*) FROM core_users
+              WHERE {d_su} AND platform IN ('mobile', 'android', 'ios')) AS su_app,
+            (SELECT COUNT(*) FROM core_users
+              WHERE {d_su} AND (platform IS NULL
+                OR platform NOT IN ('web', 'mobile', 'android', 'ios'))) AS su_unknown,
+
+            (SELECT COUNT(*) FROM _fee_win) AS fee_all,
+            (SELECT COUNT(*) FROM _fee_win WHERE platform = 'web') AS fee_web,
+            (SELECT COUNT(*) FROM _fee_win WHERE platform = 'mobile') AS fee_app,
+            (SELECT COUNT(*) FROM _fee_win WHERE platform IS NULL
+                OR platform NOT IN ('web', 'mobile')) AS fee_unknown,
+
+            (SELECT disb_all FROM _disb_breakdown) AS dis_all,
+            (SELECT disb_amt_all FROM _disb_breakdown) AS dis_amt_all,
+            (SELECT disb_first_all FROM _disb_breakdown) AS disb_first_all,
+            (SELECT disb_first_amt_all FROM _disb_breakdown) AS disb_first_amt_all,
+            (SELECT disb_repeat_all FROM _disb_breakdown) AS disb_repeat_all,
+            (SELECT disb_repeat_amt_all FROM _disb_breakdown) AS disb_repeat_amt_all,
+
+            (SELECT COUNT(*) FROM billing_payments WHERE {d_rep}) AS rep_all,
+            (SELECT COUNT(*) FROM billing_payments
+              WHERE {d_rep} AND platform = 'web') AS rep_web,
+            (SELECT COUNT(*) FROM billing_payments
+              WHERE {d_rep} AND platform = 'mobile') AS rep_app,
+            (SELECT COUNT(*) FROM billing_payments
+              WHERE {d_rep} AND (platform IS NULL
+                OR platform NOT IN ('web', 'mobile'))) AS rep_unknown,
+
+            (SELECT fee_first_all FROM _fee_breakdown) AS fee_first_all,
+            (SELECT fee_repeat_all FROM _fee_breakdown) AS fee_repeat_all,
+            (SELECT fee_first_amt_all FROM _fee_breakdown) AS fee_first_amt_all,
+            (SELECT fee_repeat_amt_all FROM _fee_breakdown) AS fee_repeat_amt_all
+    """)[0]
+
+
+_SQL_MONTHLY_SIGNUPS = """
+    SELECT TO_CHAR(created_at, 'YYYY-MM') AS month, COUNT(*) AS cnt
+    FROM core_users WHERE created_at IS NOT NULL
+    GROUP BY 1 ORDER BY 1
+"""
+
+_SQL_MONTHLY_KYC = """
+    SELECT TO_CHAR(created_at, 'YYYY-MM') AS month, COUNT(*) AS kyc_cnt
+    FROM kyc_profiles WHERE created_at IS NOT NULL
+    GROUP BY 1 ORDER BY 1
+"""
+
+_SQL_MONTHLY_FEES = """
+    SELECT
+        TO_CHAR(processing_fee_paid_at, 'YYYY-MM') AS month,
+        COUNT(*) AS fees_cnt,
+        COALESCE(SUM(assessment_fee_amount), 0) AS fees_total
+    FROM billing_assessment_fees
+    WHERE assessment_fee_confirmed = true AND processing_fee_paid_at IS NOT NULL
+    GROUP BY 1 ORDER BY 1
+"""
+
+_SQL_MONTHLY_DISB = """
+    SELECT TO_CHAR(disbursed_at, 'YYYY-MM') AS month,
+           COUNT(*) AS cnt, SUM(amount) AS total, SUM(net_disbursed_amount) AS net
+    FROM lending_loan_disbursements
+    WHERE status = 'completed' AND disbursed_at IS NOT NULL
+    GROUP BY 1 ORDER BY 1
+"""
+
+
+def fetch_monthly_signups() -> list[dict]:
+    return run_query(_SQL_MONTHLY_SIGNUPS)
+
+
+def fetch_monthly_kyc() -> list[dict]:
+    return run_query(_SQL_MONTHLY_KYC)
+
+
+def fetch_monthly_fees() -> list[dict]:
+    return run_query(_SQL_MONTHLY_FEES)
+
+
+def fetch_monthly_disb() -> list[dict]:
+    return run_query(_SQL_MONTHLY_DISB)

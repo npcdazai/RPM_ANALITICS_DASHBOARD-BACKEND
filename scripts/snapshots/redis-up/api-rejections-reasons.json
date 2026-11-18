@@ -1,0 +1,132 @@
+{
+  "body": [
+    {
+      "cnt": 23190,
+      "reason": "Approved amount not found."
+    },
+    {
+      "cnt": 6258,
+      "reason": "pan verification failed"
+    },
+    {
+      "cnt": 1653,
+      "reason": "Profile Mismatch"
+    },
+    {
+      "cnt": 1560,
+      "reason": "pincode is blacklisted"
+    },
+    {
+      "cnt": 1545,
+      "reason": "FINTREE FI rejection flag passed - email check failed"
+    },
+    {
+      "cnt": 1538,
+      "reason": "Loan rejected by lender"
+    },
+    {
+      "cnt": 1374,
+      "reason": "user found in Rapid Money - Not eligible"
+    },
+    {
+      "cnt": 1220,
+      "reason": "Age validation failed: You must be at least 21 years old to proceed for the application."
+    },
+    {
+      "cnt": 676,
+      "reason": "email check failed"
+    },
+    {
+      "cnt": 604,
+      "reason": "FINTREE FI rejection flag passed - 400: PAN Name Mismatch failed"
+    },
+    {
+      "cnt": 587,
+      "reason": "Aadhaar DOB Mismatch"
+    },
+    {
+      "cnt": 393,
+      "reason": "Age validation failed: You must be at most 58 years old to proceed for the application."
+    },
+    {
+      "cnt": 368,
+      "reason": "400: PAN Name Mismatch failed"
+    },
+    {
+      "cnt": 249,
+      "reason": "Not eligible"
+    },
+    {
+      "cnt": 248,
+      "reason": "400: PAN verification failed: Invalid PAN failed"
+    }
+  ],
+  "cacheable": false,
+  "comparable": [
+    {
+      "cnt": 23190,
+      "reason": "Approved amount not found."
+    },
+    {
+      "cnt": 6258,
+      "reason": "pan verification failed"
+    },
+    {
+      "cnt": 1653,
+      "reason": "Profile Mismatch"
+    },
+    {
+      "cnt": 1560,
+      "reason": "pincode is blacklisted"
+    },
+    {
+      "cnt": 1545,
+      "reason": "FINTREE FI rejection flag passed - email check failed"
+    },
+    {
+      "cnt": 1538,
+      "reason": "Loan rejected by lender"
+    },
+    {
+      "cnt": 1374,
+      "reason": "user found in Rapid Money - Not eligible"
+    },
+    {
+      "cnt": 1220,
+      "reason": "Age validation failed: You must be at least 21 years old to proceed for the application."
+    },
+    {
+      "cnt": 676,
+      "reason": "email check failed"
+    },
+    {
+      "cnt": 604,
+      "reason": "FINTREE FI rejection flag passed - 400: PAN Name Mismatch failed"
+    },
+    {
+      "cnt": 587,
+      "reason": "Aadhaar DOB Mismatch"
+    },
+    {
+      "cnt": 393,
+      "reason": "Age validation failed: You must be at most 58 years old to proceed for the application."
+    },
+    {
+      "cnt": 368,
+      "reason": "400: PAN Name Mismatch failed"
+    },
+    {
+      "cnt": 249,
+      "reason": "Not eligible"
+    },
+    {
+      "cnt": 248,
+      "reason": "400: PAN verification failed: Invalid PAN failed"
+    }
+  ],
+  "content_type": "application/json",
+  "path": "/api/rejections/reasons",
+  "query": {},
+  "status": 200,
+  "tier": "raw"
+}

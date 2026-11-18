@@ -1,0 +1,10 @@
+{
+  "body": [],
+  "cacheable": false,
+  "comparable": [],
+  "content_type": "application/json",
+  "path": "/api/credit/scores",
+  "query": {},
+  "status": 200,
+  "tier": "raw"
+}

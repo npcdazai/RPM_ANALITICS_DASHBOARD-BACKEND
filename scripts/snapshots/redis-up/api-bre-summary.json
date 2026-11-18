@@ -1,0 +1,288 @@
+{
+  "body": {
+    "approval_rate": 0.0,
+    "approved": 0,
+    "avg_limit": 0,
+    "avg_processing_ms": 145,
+    "avg_rules_failed": 0.057638091260311164,
+    "avg_rules_passed": 12.942361908739688,
+    "decision_distribution": [
+      {
+        "cnt": 9025,
+        "status": "APPROVED"
+      },
+      {
+        "cnt": 552,
+        "status": "REJECTED"
+      }
+    ],
+    "lender_distribution": [
+      {
+        "cnt": 7999,
+        "lender": "6ab11d6c11d39fe49bfed51a"
+      },
+      {
+        "cnt": 1578,
+        "lender": "6a9e8ff6affea11c93f0a0b5"
+      }
+    ],
+    "limit_distribution": [
+      {
+        "bucket": "<5K",
+        "count": 0
+      },
+      {
+        "bucket": "5-10K",
+        "count": 0
+      },
+      {
+        "bucket": "10-20K",
+        "count": 0
+      },
+      {
+        "bucket": "20-50K",
+        "count": 0
+      },
+      {
+        "bucket": "50-100K",
+        "count": 0
+      },
+      {
+        "bucket": "100K+",
+        "count": 0
+      }
+    ],
+    "monthly_trend": [
+      {
+        "approval_rate": 0.0,
+        "approved": 0,
+        "month": "2026-09",
+        "rejected": 0,
+        "total": 2412
+      },
+      {
+        "approval_rate": 0.0,
+        "approved": 0,
+        "month": "2026-10",
+        "rejected": 0,
+        "total": 7165
+      }
+    ],
+    "processing_time_distribution": [
+      {
+        "bucket": "<100ms",
+        "count": 9078
+      },
+      {
+        "bucket": "100-500ms",
+        "count": 248
+      },
+      {
+        "bucket": "500ms-1s",
+        "count": 36
+      },
+      {
+        "bucket": "1-5s",
+        "count": 149
+      },
+      {
+        "bucket": "5-10s",
+        "count": 39
+      },
+      {
+        "bucket": "10s+",
+        "count": 27
+      }
+    ],
+    "processing_time_trend": [
+      {
+        "avg_time": 26.84978441127695,
+        "month": "2026-09"
+      },
+      {
+        "avg_time": 184.13590872295882,
+        "month": "2026-10"
+      }
+    ],
+    "product_distribution": [
+      {
+        "cnt": 9577,
+        "product": "PLN-SEC-2025-000010"
+      }
+    ],
+    "red_flags_distribution": [
+      {
+        "count": 9025,
+        "flags": "0 flags"
+      },
+      {
+        "count": 552,
+        "flags": "1 flag"
+      }
+    ],
+    "rejection_reasons": [],
+    "rules_by_decision": [
+      {
+        "avg_failed": 0.0,
+        "avg_passed": 13.0,
+        "avg_red_flags": 0.0,
+        "cnt": 9025,
+        "decision_status": "APPROVED"
+      },
+      {
+        "avg_failed": 1.0,
+        "avg_passed": 12.0,
+        "avg_red_flags": 1.0,
+        "cnt": 552,
+        "decision_status": "REJECTED"
+      }
+    ],
+    "total": 9577
+  },
+  "cacheable": false,
+  "comparable": {
+    "approval_rate": 0.0,
+    "approved": 0,
+    "avg_limit": 0,
+    "avg_processing_ms": 145,
+    "avg_rules_failed": 0.057638091260311164,
+    "avg_rules_passed": 12.942361908739688,
+    "decision_distribution": [
+      {
+        "cnt": 9025,
+        "status": "APPROVED"
+      },
+      {
+        "cnt": 552,
+        "status": "REJECTED"
+      }
+    ],
+    "lender_distribution": [
+      {
+        "cnt": 7999,
+        "lender": "6ab11d6c11d39fe49bfed51a"
+      },
+      {
+        "cnt": 1578,
+        "lender": "6a9e8ff6affea11c93f0a0b5"
+      }
+    ],
+    "limit_distribution": [
+      {
+        "bucket": "<5K",
+        "count": 0
+      },
+      {
+        "bucket": "5-10K",
+        "count": 0
+      },
+      {
+        "bucket": "10-20K",
+        "count": 0
+      },
+      {
+        "bucket": "20-50K",
+        "count": 0
+      },
+      {
+        "bucket": "50-100K",
+        "count": 0
+      },
+      {
+        "bucket": "100K+",
+        "count": 0
+      }
+    ],
+    "monthly_trend": [
+      {
+        "approval_rate": 0.0,
+        "approved": 0,
+        "month": "2026-09",
+        "rejected": 0,
+        "total": 2412
+      },
+      {
+        "approval_rate": 0.0,
+        "approved": 0,
+        "month": "2026-10",
+        "rejected": 0,
+        "total": 7165
+      }
+    ],
+    "processing_time_distribution": [
+      {
+        "bucket": "<100ms",
+        "count": 9078
+      },
+      {
+        "bucket": "100-500ms",
+        "count": 248
+      },
+      {
+        "bucket": "500ms-1s",
+        "count": 36
+      },
+      {
+        "bucket": "1-5s",
+        "count": 149
+      },
+      {
+        "bucket": "5-10s",
+        "count": 39
+      },
+      {
+        "bucket": "10s+",
+        "count": 27
+      }
+    ],
+    "processing_time_trend": [
+      {
+        "avg_time": 26.84978441127695,
+        "month": "2026-09"
+      },
+      {
+        "avg_time": 184.13590872295882,
+        "month": "2026-10"
+      }
+    ],
+    "product_distribution": [
+      {
+        "cnt": 9577,
+        "product": "PLN-SEC-2025-000010"
+      }
+    ],
+    "red_flags_distribution": [
+      {
+        "count": 9025,
+        "flags": "0 flags"
+      },
+      {
+        "count": 552,
+        "flags": "1 flag"
+      }
+    ],
+    "rejection_reasons": [],
+    "rules_by_decision": [
+      {
+        "avg_failed": 0.0,
+        "avg_passed": 13.0,
+        "avg_red_flags": 0.0,
+        "cnt": 9025,
+        "decision_status": "APPROVED"
+      },
+      {
+        "avg_failed": 1.0,
+        "avg_passed": 12.0,
+        "avg_red_flags": 1.0,
+        "cnt": 552,
+        "decision_status": "REJECTED"
+      }
+    ],
+    "total": 9577
+  },
+  "content_type": "application/json",
+  "path": "/api/bre/summary",
+  "query": {},
+  "status": 200,
+  "tier": "raw"
+}

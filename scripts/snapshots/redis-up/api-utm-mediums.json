@@ -1,0 +1,132 @@
+{
+  "body": [
+    {
+      "cnt": 361565,
+      "medium": "whatsapp"
+    },
+    {
+      "cnt": 22794,
+      "medium": "EasyLoans"
+    },
+    {
+      "cnt": 1814,
+      "medium": "QuickLoans"
+    },
+    {
+      "cnt": 3,
+      "medium": "1340057330"
+    },
+    {
+      "cnt": 2,
+      "medium": "1342926880"
+    },
+    {
+      "cnt": 2,
+      "medium": "1351495760"
+    },
+    {
+      "cnt": 2,
+      "medium": "1352576341"
+    },
+    {
+      "cnt": 2,
+      "medium": "1341383023"
+    },
+    {
+      "cnt": 2,
+      "medium": "1339751321"
+    },
+    {
+      "cnt": 2,
+      "medium": "1340311269"
+    },
+    {
+      "cnt": 2,
+      "medium": "1341610481"
+    },
+    {
+      "cnt": 2,
+      "medium": "1341895962"
+    },
+    {
+      "cnt": 2,
+      "medium": "1343634287"
+    },
+    {
+      "cnt": 2,
+      "medium": "1351089967"
+    },
+    {
+      "cnt": 2,
+      "medium": "1339506033"
+    }
+  ],
+  "cacheable": false,
+  "comparable": [
+    {
+      "cnt": 361565,
+      "medium": "whatsapp"
+    },
+    {
+      "cnt": 22794,
+      "medium": "EasyLoans"
+    },
+    {
+      "cnt": 1814,
+      "medium": "QuickLoans"
+    },
+    {
+      "cnt": 3,
+      "medium": "1340057330"
+    },
+    {
+      "cnt": 2,
+      "medium": "1342926880"
+    },
+    {
+      "cnt": 2,
+      "medium": "1351495760"
+    },
+    {
+      "cnt": 2,
+      "medium": "1352576341"
+    },
+    {
+      "cnt": 2,
+      "medium": "1341383023"
+    },
+    {
+      "cnt": 2,
+      "medium": "1339751321"
+    },
+    {
+      "cnt": 2,
+      "medium": "1340311269"
+    },
+    {
+      "cnt": 2,
+      "medium": "1341610481"
+    },
+    {
+      "cnt": 2,
+      "medium": "1341895962"
+    },
+    {
+      "cnt": 2,
+      "medium": "1343634287"
+    },
+    {
+      "cnt": 2,
+      "medium": "1351089967"
+    },
+    {
+      "cnt": 2,
+      "medium": "1339506033"
+    }
+  ],
+  "content_type": "application/json",
+  "path": "/api/utm/mediums",
+  "query": {},
+  "status": 200,
+  "tier": "raw"
+}

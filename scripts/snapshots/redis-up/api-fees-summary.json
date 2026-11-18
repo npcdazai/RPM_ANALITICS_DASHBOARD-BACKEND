@@ -1,0 +1,352 @@
+{
+  "body": {
+    "avg_fee": 97.48,
+    "daily": [
+      {
+        "avg_amount": 100.0,
+        "cnt": 2,
+        "day": "2026-09-08",
+        "total": 200.0
+      },
+      {
+        "avg_amount": 199.0,
+        "cnt": 1,
+        "day": "2026-09-09",
+        "total": 199.0
+      },
+      {
+        "avg_amount": 199.0,
+        "cnt": 3,
+        "day": "2026-09-10",
+        "total": 597.0
+      },
+      {
+        "avg_amount": 199.0,
+        "cnt": 1,
+        "day": "2026-09-11",
+        "total": 199.0
+      },
+      {
+        "avg_amount": 199.0,
+        "cnt": 1,
+        "day": "2026-09-16",
+        "total": 199.0
+      },
+      {
+        "avg_amount": 98.63,
+        "cnt": 410,
+        "day": "2026-09-22",
+        "total": 40440.0
+      },
+      {
+        "avg_amount": 104.4,
+        "cnt": 537,
+        "day": "2026-09-23",
+        "total": 56063.0
+      },
+      {
+        "avg_amount": 99.0,
+        "cnt": 934,
+        "day": "2026-09-24",
+        "total": 92466.0
+      },
+      {
+        "avg_amount": 99.0,
+        "cnt": 1515,
+        "day": "2026-09-25",
+        "total": 149985.0
+      },
+      {
+        "avg_amount": 72.63,
+        "cnt": 2512,
+        "day": "2026-09-26",
+        "total": 182438.0
+      },
+      {
+        "avg_amount": 68.66,
+        "cnt": 1399,
+        "day": "2026-09-27",
+        "total": 96051.0
+      },
+      {
+        "avg_amount": 99.0,
+        "cnt": 2173,
+        "day": "2026-09-28",
+        "total": 215127.0
+      },
+      {
+        "avg_amount": 99.0,
+        "cnt": 2127,
+        "day": "2026-09-29",
+        "total": 210573.0
+      },
+      {
+        "avg_amount": 98.99,
+        "cnt": 2362,
+        "day": "2026-09-30",
+        "total": 233812.0
+      },
+      {
+        "avg_amount": 98.98,
+        "cnt": 1926,
+        "day": "2026-10-01",
+        "total": 190642.0
+      },
+      {
+        "avg_amount": 99.0,
+        "cnt": 3925,
+        "day": "2026-10-02",
+        "total": 388565.0
+      },
+      {
+        "avg_amount": 99.0,
+        "cnt": 3494,
+        "day": "2026-10-03",
+        "total": 345896.0
+      },
+      {
+        "avg_amount": 98.99,
+        "cnt": 3135,
+        "day": "2026-10-04",
+        "total": 310343.0
+      },
+      {
+        "avg_amount": 99.0,
+        "cnt": 2915,
+        "day": "2026-10-05",
+        "total": 288575.0
+      },
+      {
+        "avg_amount": 98.99,
+        "cnt": 2327,
+        "day": "2026-10-06",
+        "total": 230361.0
+      },
+      {
+        "avg_amount": 98.96,
+        "cnt": 2338,
+        "day": "2026-10-07",
+        "total": 231368.0
+      },
+      {
+        "avg_amount": 99.0,
+        "cnt": 1950,
+        "day": "2026-10-08",
+        "total": 193048.0
+      },
+      {
+        "avg_amount": 99.0,
+        "cnt": 1529,
+        "day": "2026-10-09",
+        "total": 151371.0
+      },
+      {
+        "avg_amount": 99.0,
+        "cnt": 2772,
+        "day": "2026-10-10",
+        "total": 274426.0
+      },
+      {
+        "avg_amount": 99.0,
+        "cnt": 2223,
+        "day": "2026-10-11",
+        "total": 220077.0
+      },
+      {
+        "avg_amount": 99.0,
+        "cnt": 2619,
+        "day": "2026-10-12",
+        "total": 259281.0
+      },
+      {
+        "avg_amount": 99.0,
+        "cnt": 2229,
+        "day": "2026-10-13",
+        "total": 220669.0
+      },
+      {
+        "avg_amount": 99.0,
+        "cnt": 2303,
+        "day": "2026-10-14",
+        "total": 227997.0
+      },
+      {
+        "avg_amount": 99.0,
+        "cnt": 2104,
+        "day": "2026-10-15",
+        "total": 208296.0
+      },
+      {
+        "avg_amount": 99.0,
+        "cnt": 1910,
+        "day": "2026-10-16",
+        "total": 189090.0
+      },
+      {
+        "avg_amount": 99.0,
+        "cnt": 1368,
+        "day": "2026-10-17",
+        "total": 135432.0
+      },
+      {
+        "avg_amount": 99.0,
+        "cnt": 1341,
+        "day": "2026-10-18",
+        "total": 132759.0
+      },
+      {
+        "avg_amount": 99.0,
+        "cnt": 1822,
+        "day": "2026-10-19",
+        "total": 180378.0
+      },
+      {
+        "avg_amount": 99.0,
+        "cnt": 1456,
+        "day": "2026-10-20",
+        "total": 144144.0
+      },
+      {
+        "avg_amount": 99.0,
+        "cnt": 1460,
+        "day": "2026-10-21",
+        "total": 144540.0
+      },
+      {
+        "avg_amount": 99.0,
+        "cnt": 1328,
+        "day": "2026-10-22",
+        "total": 131472.0
+      },
+      {
+        "avg_amount": 99.0,
+        "cnt": 1346,
+        "day": "2026-10-23",
+        "total": 133254.0
+      },
+      {
+        "avg_amount": 99.0,
+        "cnt": 1989,
+        "day": "2026-10-24",
+        "total": 196911.0
+      },
+      {
+        "avg_amount": 99.0,
+        "cnt": 1668,
+        "day": "2026-10-25",
+        "total": 165132.0
+      },
+      {
+        "avg_amount": 99.0,
+        "cnt": 1785,
+        "day": "2026-10-26",
+        "total": 176713.0
+      }
+    ],
+    "fee_rate": 17.2,
+    "lenders": [
+      {
+        "last_30_amt": 5133858.0,
+        "last_30_cnt": 52238,
+        "last_7_amt": 580435.0,
+        "last_7_cnt": 5863,
+        "lender_name": "FINTREE FINANCE PRIVATE LIMITED",
+        "mtd_amt": 4538768.0,
+        "mtd_cnt": 45848,
+        "today_amt": 82168.0,
+        "today_cnt": 830,
+        "yesterday_amt": 143649.0,
+        "yesterday_cnt": 1451
+      },
+      {
+        "last_30_amt": 1095661.0,
+        "last_30_cnt": 11117,
+        "last_7_amt": 512820.0,
+        "last_7_cnt": 5180,
+        "lender_name": "RULOANS FINANCIAL SERVICES P LTD",
+        "mtd_amt": 934742.0,
+        "mtd_cnt": 9442,
+        "today_amt": 94842.0,
+        "today_cnt": 958,
+        "yesterday_amt": 21483.0,
+        "yesterday_cnt": 217
+      }
+    ],
+    "monthly": [
+      {
+        "cnt": 13977,
+        "month": "2026-09",
+        "total": 1278349.0
+      },
+      {
+        "cnt": 55262,
+        "month": "2026-10",
+        "total": 5470740.0
+      }
+    ],
+    "total_fees_amount": 6749089.0,
+    "total_fees_count": 69239,
+    "total_signups": 402947
+  },
+  "cacheable": true,
+  "comparable": {
+    "__t": "dict",
+    "keys": {
+      "avg_fee": "float",
+      "daily": {
+        "__t": "list",
+        "elem": {
+          "__t": "dict",
+          "keys": {
+            "avg_amount": "float",
+            "cnt": "int",
+            "day": "str",
+            "total": "float"
+          }
+        },
+        "size": "many"
+      },
+      "fee_rate": "float",
+      "lenders": {
+        "__t": "list",
+        "elem": {
+          "__t": "dict",
+          "keys": {
+            "last_30_amt": "float",
+            "last_30_cnt": "int",
+            "last_7_amt": "float",
+            "last_7_cnt": "int",
+            "lender_name": "str",
+            "mtd_amt": "float",
+            "mtd_cnt": "int",
+            "today_amt": "float",
+            "today_cnt": "int",
+            "yesterday_amt": "float",
+            "yesterday_cnt": "int"
+          }
+        },
+        "size": "many"
+      },
+      "monthly": {
+        "__t": "list",
+        "elem": {
+          "__t": "dict",
+          "keys": {
+            "cnt": "int",
+            "month": "str",
+            "total": "float"
+          }
+        },
+        "size": "many"
+      },
+      "total_fees_amount": "float",
+      "total_fees_count": "int",
+      "total_signups": "int"
+    }
+  },
+  "content_type": "application/json",
+  "path": "/api/fees/summary",
+  "query": {},
+  "status": 200,
+  "tier": "structural"
+}

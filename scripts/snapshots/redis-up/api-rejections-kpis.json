@@ -1,0 +1,24 @@
+{
+  "body": {
+    "distinct_entities": 5,
+    "distinct_reasons": 115,
+    "rejection_rate": 10.7,
+    "top_reason": "Approved amount not found.",
+    "total_rejected": 43415,
+    "total_workflows": 404241
+  },
+  "cacheable": false,
+  "comparable": {
+    "distinct_entities": 5,
+    "distinct_reasons": 115,
+    "rejection_rate": 10.7,
+    "top_reason": "Approved amount not found.",
+    "total_rejected": 43415,
+    "total_workflows": 404241
+  },
+  "content_type": "application/json",
+  "path": "/api/rejections/kpis",
+  "query": {},
+  "status": 200,
+  "tier": "normalized"
+}

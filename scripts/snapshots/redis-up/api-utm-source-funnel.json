@@ -1,0 +1,60 @@
+{
+  "body": [
+    {
+      "active": 324587,
+      "loans": 0,
+      "signups": 361563,
+      "source": "cready"
+    },
+    {
+      "active": 21158,
+      "loans": 0,
+      "signups": 24608,
+      "source": "CreadyLendingPage"
+    },
+    {
+      "active": 10300,
+      "loans": 0,
+      "signups": 12012,
+      "source": "CreditLinks"
+    },
+    {
+      "active": 1,
+      "loans": 0,
+      "signups": 1,
+      "source": "Direct"
+    }
+  ],
+  "cacheable": false,
+  "comparable": [
+    {
+      "active": 324587,
+      "loans": 0,
+      "signups": 361563,
+      "source": "cready"
+    },
+    {
+      "active": 21158,
+      "loans": 0,
+      "signups": 24608,
+      "source": "CreadyLendingPage"
+    },
+    {
+      "active": 10300,
+      "loans": 0,
+      "signups": 12012,
+      "source": "CreditLinks"
+    },
+    {
+      "active": 1,
+      "loans": 0,
+      "signups": 1,
+      "source": "Direct"
+    }
+  ],
+  "content_type": "application/json",
+  "path": "/api/utm/source-funnel",
+  "query": {},
+  "status": 200,
+  "tier": "normalized"
+}

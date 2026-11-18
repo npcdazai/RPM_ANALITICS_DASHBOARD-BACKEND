@@ -1,0 +1,28 @@
+{
+  "body": [
+    {
+      "avg_processing_time": 26.84978441127695,
+      "month": "2026-09"
+    },
+    {
+      "avg_processing_time": 184.13590872295882,
+      "month": "2026-10"
+    }
+  ],
+  "cacheable": false,
+  "comparable": [
+    {
+      "avg_processing_time": 26.84978441127695,
+      "month": "2026-09"
+    },
+    {
+      "avg_processing_time": 184.13590872295882,
+      "month": "2026-10"
+    }
+  ],
+  "content_type": "application/json",
+  "path": "/api/bre/processing-time-trend",
+  "query": {},
+  "status": 200,
+  "tier": "normalized"
+}

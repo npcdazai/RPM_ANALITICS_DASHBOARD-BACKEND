@@ -1,0 +1,5 @@
+# Dev-only extras. Not installed in prod images.
+# Install with: pip install -r requirements-dev.txt
+-r requirements.txt
+
+pytest>=8.0,<9

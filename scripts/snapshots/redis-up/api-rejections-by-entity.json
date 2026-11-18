@@ -1,0 +1,52 @@
+{
+  "body": [
+    {
+      "cnt": 21018,
+      "entity": "FINTREE FINANCE PRIVATE LIMITED"
+    },
+    {
+      "cnt": 18438,
+      "entity": "quickmoney"
+    },
+    {
+      "cnt": 3632,
+      "entity": "RULOANS FINANCIAL SERVICES P LTD"
+    },
+    {
+      "cnt": 249,
+      "entity": "rapid_money"
+    },
+    {
+      "cnt": 78,
+      "entity": "ruloans"
+    }
+  ],
+  "cacheable": false,
+  "comparable": [
+    {
+      "cnt": 21018,
+      "entity": "FINTREE FINANCE PRIVATE LIMITED"
+    },
+    {
+      "cnt": 18438,
+      "entity": "quickmoney"
+    },
+    {
+      "cnt": 3632,
+      "entity": "RULOANS FINANCIAL SERVICES P LTD"
+    },
+    {
+      "cnt": 249,
+      "entity": "rapid_money"
+    },
+    {
+      "cnt": 78,
+      "entity": "ruloans"
+    }
+  ],
+  "content_type": "application/json",
+  "path": "/api/rejections/by-entity",
+  "query": {},
+  "status": 200,
+  "tier": "raw"
+}

@@ -1,0 +1,19 @@
+# Secrets — never commit
+.env
+
+# Local SQLite store (affiliate config + uploaded reports; may contain PII).
+# Regenerated on app startup; must not be committed.
+mis_data.db
+mis_data.db-wal
+mis_data.db-shm
+*.db
+*.sqlite3
+
+# Local exports
+mis_data_export.xlsx
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/

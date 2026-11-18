@@ -1,0 +1,28 @@
+{
+  "body": [
+    {
+      "cnt": 7999,
+      "lender": "6ab11d6c11d39fe49bfed51a"
+    },
+    {
+      "cnt": 1578,
+      "lender": "6a9e8ff6affea11c93f0a0b5"
+    }
+  ],
+  "cacheable": false,
+  "comparable": [
+    {
+      "cnt": 7999,
+      "lender": "6ab11d6c11d39fe49bfed51a"
+    },
+    {
+      "cnt": 1578,
+      "lender": "6a9e8ff6affea11c93f0a0b5"
+    }
+  ],
+  "content_type": "application/json",
+  "path": "/api/bre/lender-distribution",
+  "query": {},
+  "status": 200,
+  "tier": "raw"
+}

@@ -1,0 +1,452 @@
+{
+  "body": {
+    "completed": 7616,
+    "current_steps": [
+      {
+        "cnt": 235289,
+        "step": "assessment_fee_payment"
+      },
+      {
+        "cnt": 99720,
+        "step": "personal_details"
+      },
+      {
+        "cnt": 27140,
+        "step": "address_submission"
+      },
+      {
+        "cnt": 17587,
+        "step": "pan_verification"
+      },
+      {
+        "cnt": 7862,
+        "step": "disbursement"
+      },
+      {
+        "cnt": 6360,
+        "step": "ekyc_ckyc"
+      },
+      {
+        "cnt": 2851,
+        "step": "selfie_match"
+      },
+      {
+        "cnt": 2329,
+        "step": "credit_queue"
+      },
+      {
+        "cnt": 2001,
+        "step": "loan_application"
+      },
+      {
+        "cnt": 1398,
+        "step": "professional_details"
+      },
+      {
+        "cnt": 934,
+        "step": "enach_mandate"
+      },
+      {
+        "cnt": 539,
+        "step": "bank_details"
+      },
+      {
+        "cnt": 177,
+        "step": "agreement_signing"
+      },
+      {
+        "cnt": 45,
+        "step": "pdq_check"
+      },
+      {
+        "cnt": 7,
+        "step": "login_signup"
+      }
+    ],
+    "drop_rate": 0.8,
+    "dropoff_steps": [
+      {
+        "cnt": 2350,
+        "step": "credit_queue"
+      },
+      {
+        "cnt": 906,
+        "step": "ekyc_ckyc"
+      }
+    ],
+    "dropped": 3256,
+    "status_distribution": [
+      {
+        "cnt": 353208,
+        "status": "in_progress"
+      },
+      {
+        "cnt": 43415,
+        "status": "rejected"
+      },
+      {
+        "cnt": 7616,
+        "status": "completed"
+      }
+    ],
+    "step_completion": [
+      {
+        "comp_rate": 3.4,
+        "completed": 13894,
+        "fail_rate": 0.0,
+        "failed": 0,
+        "step_name": "address_submission",
+        "total": 404239
+      },
+      {
+        "comp_rate": 2.1,
+        "completed": 8691,
+        "fail_rate": 0.0,
+        "failed": 0,
+        "step_name": "agreement_signing",
+        "total": 404239
+      },
+      {
+        "comp_rate": 17.1,
+        "completed": 69226,
+        "fail_rate": 0.0,
+        "failed": 0,
+        "step_name": "assessment_fee_payment",
+        "total": 404239
+      },
+      {
+        "comp_rate": 2.2,
+        "completed": 9022,
+        "fail_rate": 0.0,
+        "failed": 0,
+        "step_name": "bank_details",
+        "total": 404239
+      },
+      {
+        "comp_rate": 2.7,
+        "completed": 11048,
+        "fail_rate": 0.6,
+        "failed": 2342,
+        "step_name": "credit_queue",
+        "total": 404239
+      },
+      {
+        "comp_rate": 1.9,
+        "completed": 7616,
+        "fail_rate": 0.0,
+        "failed": 0,
+        "step_name": "disbursement",
+        "total": 404239
+      },
+      {
+        "comp_rate": 10.9,
+        "completed": 43944,
+        "fail_rate": 0.2,
+        "failed": 906,
+        "step_name": "ekyc_ckyc",
+        "total": 404239
+      },
+      {
+        "comp_rate": 2.0,
+        "completed": 7903,
+        "fail_rate": 0.0,
+        "failed": 0,
+        "step_name": "enach_mandate",
+        "total": 404239
+      },
+      {
+        "comp_rate": 2.4,
+        "completed": 9560,
+        "fail_rate": 0.0,
+        "failed": 0,
+        "step_name": "loan_application",
+        "total": 404239
+      },
+      {
+        "comp_rate": 100.0,
+        "completed": 404231,
+        "fail_rate": 0.0,
+        "failed": 0,
+        "step_name": "login_signup",
+        "total": 404239
+      },
+      {
+        "comp_rate": 12.8,
+        "completed": 51639,
+        "fail_rate": 0.0,
+        "failed": 0,
+        "step_name": "pan_verification",
+        "total": 404239
+      },
+      {
+        "comp_rate": 2.0,
+        "completed": 7884,
+        "fail_rate": 0.0,
+        "failed": 0,
+        "step_name": "pdq_check",
+        "total": 404239
+      },
+      {
+        "comp_rate": 75.3,
+        "completed": 304515,
+        "fail_rate": 0.0,
+        "failed": 0,
+        "step_name": "personal_details",
+        "total": 404239
+      },
+      {
+        "comp_rate": 12.5,
+        "completed": 50328,
+        "fail_rate": 0.0,
+        "failed": 0,
+        "step_name": "professional_details",
+        "total": 404239
+      },
+      {
+        "comp_rate": 10.2,
+        "completed": 41116,
+        "fail_rate": 0.0,
+        "failed": 0,
+        "step_name": "selfie_match",
+        "total": 404239
+      }
+    ],
+    "time_analysis": [
+      {
+        "avg_time": 264266.033880499,
+        "cnt": 7615,
+        "median_time": 98746.0,
+        "step": "disbursement"
+      }
+    ],
+    "total_workflows": 404239
+  },
+  "cacheable": false,
+  "comparable": {
+    "completed": 7616,
+    "current_steps": [
+      {
+        "cnt": 235289,
+        "step": "assessment_fee_payment"
+      },
+      {
+        "cnt": 99720,
+        "step": "personal_details"
+      },
+      {
+        "cnt": 27140,
+        "step": "address_submission"
+      },
+      {
+        "cnt": 17587,
+        "step": "pan_verification"
+      },
+      {
+        "cnt": 7862,
+        "step": "disbursement"
+      },
+      {
+        "cnt": 6360,
+        "step": "ekyc_ckyc"
+      },
+      {
+        "cnt": 2851,
+        "step": "selfie_match"
+      },
+      {
+        "cnt": 2329,
+        "step": "credit_queue"
+      },
+      {
+        "cnt": 2001,
+        "step": "loan_application"
+      },
+      {
+        "cnt": 1398,
+        "step": "professional_details"
+      },
+      {
+        "cnt": 934,
+        "step": "enach_mandate"
+      },
+      {
+        "cnt": 539,
+        "step": "bank_details"
+      },
+      {
+        "cnt": 177,
+        "step": "agreement_signing"
+      },
+      {
+        "cnt": 45,
+        "step": "pdq_check"
+      },
+      {
+        "cnt": 7,
+        "step": "login_signup"
+      }
+    ],
+    "drop_rate": 0.8,
+    "dropoff_steps": [
+      {
+        "cnt": 2350,
+        "step": "credit_queue"
+      },
+      {
+        "cnt": 906,
+        "step": "ekyc_ckyc"
+      }
+    ],
+    "dropped": 3256,
+    "status_distribution": [
+      {
+        "cnt": 353208,
+        "status": "in_progress"
+      },
+      {
+        "cnt": 43415,
+        "status": "rejected"
+      },
+      {
+        "cnt": 7616,
+        "status": "completed"
+      }
+    ],
+    "step_completion": [
+      {
+        "comp_rate": 3.4,
+        "completed": 13894,
+        "fail_rate": 0.0,
+        "failed": 0,
+        "step_name": "address_submission",
+        "total": 404239
+      },
+      {
+        "comp_rate": 2.1,
+        "completed": 8691,
+        "fail_rate": 0.0,
+        "failed": 0,
+        "step_name": "agreement_signing",
+        "total": 404239
+      },
+      {
+        "comp_rate": 17.1,
+        "completed": 69226,
+        "fail_rate": 0.0,
+        "failed": 0,
+        "step_name": "assessment_fee_payment",
+        "total": 404239
+      },
+      {
+        "comp_rate": 2.2,
+        "completed": 9022,
+        "fail_rate": 0.0,
+        "failed": 0,
+        "step_name": "bank_details",
+        "total": 404239
+      },
+      {
+        "comp_rate": 2.7,
+        "completed": 11048,
+        "fail_rate": 0.6,
+        "failed": 2342,
+        "step_name": "credit_queue",
+        "total": 404239
+      },
+      {
+        "comp_rate": 1.9,
+        "completed": 7616,
+        "fail_rate": 0.0,
+        "failed": 0,
+        "step_name": "disbursement",
+        "total": 404239
+      },
+      {
+        "comp_rate": 10.9,
+        "completed": 43944,
+        "fail_rate": 0.2,
+        "failed": 906,
+        "step_name": "ekyc_ckyc",
+        "total": 404239
+      },
+      {
+        "comp_rate": 2.0,
+        "completed": 7903,
+        "fail_rate": 0.0,
+        "failed": 0,
+        "step_name": "enach_mandate",
+        "total": 404239
+      },
+      {
+        "comp_rate": 2.4,
+        "completed": 9560,
+        "fail_rate": 0.0,
+        "failed": 0,
+        "step_name": "loan_application",
+        "total": 404239
+      },
+      {
+        "comp_rate": 100.0,
+        "completed": 404231,
+        "fail_rate": 0.0,
+        "failed": 0,
+        "step_name": "login_signup",
+        "total": 404239
+      },
+      {
+        "comp_rate": 12.8,
+        "completed": 51639,
+        "fail_rate": 0.0,
+        "failed": 0,
+        "step_name": "pan_verification",
+        "total": 404239
+      },
+      {
+        "comp_rate": 2.0,
+        "completed": 7884,
+        "fail_rate": 0.0,
+        "failed": 0,
+        "step_name": "pdq_check",
+        "total": 404239
+      },
+      {
+        "comp_rate": 75.3,
+        "completed": 304515,
+        "fail_rate": 0.0,
+        "failed": 0,
+        "step_name": "personal_details",
+        "total": 404239
+      },
+      {
+        "comp_rate": 12.5,
+        "completed": 50328,
+        "fail_rate": 0.0,
+        "failed": 0,
+        "step_name": "professional_details",
+        "total": 404239
+      },
+      {
+        "comp_rate": 10.2,
+        "completed": 41116,
+        "fail_rate": 0.0,
+        "failed": 0,
+        "step_name": "selfie_match",
+        "total": 404239
+      }
+    ],
+    "time_analysis": [
+      {
+        "avg_time": 264266.033880499,
+        "cnt": 7615,
+        "median_time": 98746.0,
+        "step": "disbursement"
+      }
+    ],
+    "total_workflows": 404239
+  },
+  "content_type": "application/json",
+  "path": "/api/dropoff/summary",
+  "query": {},
+  "status": 200,
+  "tier": "raw"
+}

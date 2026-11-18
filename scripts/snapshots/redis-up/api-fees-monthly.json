@@ -1,0 +1,32 @@
+{
+  "body": [
+    {
+      "cnt": 13977,
+      "month": "2026-09",
+      "total": 1278349.0
+    },
+    {
+      "cnt": 55262,
+      "month": "2026-10",
+      "total": 5470740.0
+    }
+  ],
+  "cacheable": false,
+  "comparable": [
+    {
+      "cnt": 13977,
+      "month": "2026-09",
+      "total": 1278349.0
+    },
+    {
+      "cnt": 55262,
+      "month": "2026-10",
+      "total": 5470740.0
+    }
+  ],
+  "content_type": "application/json",
+  "path": "/api/fees/monthly",
+  "query": {},
+  "status": 200,
+  "tier": "normalized"
+}

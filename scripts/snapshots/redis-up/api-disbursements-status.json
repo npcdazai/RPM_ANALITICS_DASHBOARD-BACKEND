@@ -1,0 +1,32 @@
+{
+  "body": [
+    {
+      "cnt": 7637,
+      "status": "completed",
+      "total": 39747000.0
+    },
+    {
+      "cnt": 1940,
+      "status": "pending",
+      "total": 10196000.0
+    }
+  ],
+  "cacheable": false,
+  "comparable": [
+    {
+      "cnt": 7637,
+      "status": "completed",
+      "total": 39747000.0
+    },
+    {
+      "cnt": 1940,
+      "status": "pending",
+      "total": 10196000.0
+    }
+  ],
+  "content_type": "application/json",
+  "path": "/api/disbursements/status",
+  "query": {},
+  "status": 200,
+  "tier": "raw"
+}

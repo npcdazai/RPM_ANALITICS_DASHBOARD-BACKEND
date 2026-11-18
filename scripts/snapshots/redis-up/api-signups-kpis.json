@@ -1,0 +1,22 @@
+{
+  "body": {
+    "current_month_label": "October 2026",
+    "last_month": 94757,
+    "mom_growth": 225.2,
+    "this_month": 308184,
+    "total_signups": 402947
+  },
+  "cacheable": false,
+  "comparable": {
+    "current_month_label": "October 2026",
+    "last_month": 94757,
+    "mom_growth": 225.2,
+    "this_month": 308184,
+    "total_signups": 402947
+  },
+  "content_type": "application/json",
+  "path": "/api/signups/kpis",
+  "query": {},
+  "status": 200,
+  "tier": "normalized"
+}

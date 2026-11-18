@@ -1,0 +1,22 @@
+{
+  "body": {
+    "avg_score": 0,
+    "good_count": 0,
+    "good_pct": 0,
+    "median_score": 0,
+    "total_checks": 303214
+  },
+  "cacheable": false,
+  "comparable": {
+    "avg_score": 0,
+    "good_count": 0,
+    "good_pct": 0,
+    "median_score": 0,
+    "total_checks": 303214
+  },
+  "content_type": "application/json",
+  "path": "/api/credit/kpis",
+  "query": {},
+  "status": 200,
+  "tier": "normalized"
+}

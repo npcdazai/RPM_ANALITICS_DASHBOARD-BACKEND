@@ -1,0 +1,112 @@
+{
+  "body": {
+    "disbursements": [
+      {
+        "cnt": 2007,
+        "month": "2026-09",
+        "net": 8480192.0,
+        "total": 10304000.0
+      },
+      {
+        "cnt": 5630,
+        "month": "2026-10",
+        "net": 24231589.0,
+        "total": 29443000.0
+      }
+    ],
+    "fees": [
+      {
+        "cnt": 13977,
+        "month": "2026-09",
+        "total": 1278349.0
+      },
+      {
+        "cnt": 55262,
+        "month": "2026-10",
+        "total": 5470740.0
+      }
+    ],
+    "kyc": [
+      {
+        "cnt": 76714,
+        "month": "2026-09"
+      },
+      {
+        "cnt": 227799,
+        "month": "2026-10"
+      }
+    ],
+    "signups": [
+      {
+        "cnt": 6,
+        "month": "2025-07"
+      },
+      {
+        "cnt": 94757,
+        "month": "2026-09"
+      },
+      {
+        "cnt": 308184,
+        "month": "2026-10"
+      }
+    ]
+  },
+  "cacheable": true,
+  "comparable": {
+    "disbursements": [
+      {
+        "cnt": 2007,
+        "month": "2026-09",
+        "net": 8480192.0,
+        "total": 10304000.0
+      },
+      {
+        "cnt": 5630,
+        "month": "2026-10",
+        "net": 24231589.0,
+        "total": 29443000.0
+      }
+    ],
+    "fees": [
+      {
+        "cnt": 13977,
+        "month": "2026-09",
+        "total": 1278349.0
+      },
+      {
+        "cnt": 55262,
+        "month": "2026-10",
+        "total": 5470740.0
+      }
+    ],
+    "kyc": [
+      {
+        "cnt": 76714,
+        "month": "2026-09"
+      },
+      {
+        "cnt": 227799,
+        "month": "2026-10"
+      }
+    ],
+    "signups": [
+      {
+        "cnt": 6,
+        "month": "2025-07"
+      },
+      {
+        "cnt": 94757,
+        "month": "2026-09"
+      },
+      {
+        "cnt": 308184,
+        "month": "2026-10"
+      }
+    ]
+  },
+  "content_type": "application/json",
+  "path": "/api/overview/monthly",
+  "query": {},
+  "status": 200,
+  "tier": "normalized"
+}

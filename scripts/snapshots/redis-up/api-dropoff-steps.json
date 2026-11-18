@@ -1,0 +1,36 @@
+{
+  "body": [
+    {
+      "cnt": 400983,
+      "step": "Completed / Active"
+    },
+    {
+      "cnt": 2350,
+      "step": "credit_queue"
+    },
+    {
+      "cnt": 906,
+      "step": "ekyc_ckyc"
+    }
+  ],
+  "cacheable": false,
+  "comparable": [
+    {
+      "cnt": 400983,
+      "step": "Completed / Active"
+    },
+    {
+      "cnt": 2350,
+      "step": "credit_queue"
+    },
+    {
+      "cnt": 906,
+      "step": "ekyc_ckyc"
+    }
+  ],
+  "content_type": "application/json",
+  "path": "/api/dropoff/steps",
+  "query": {},
+  "status": 200,
+  "tier": "raw"
+}

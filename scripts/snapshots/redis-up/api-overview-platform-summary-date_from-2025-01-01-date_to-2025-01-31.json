@@ -1,0 +1,197 @@
+{
+  "body": {
+    "disbursals": {
+      "all": 0,
+      "app": null,
+      "tracked": false,
+      "unknown": null,
+      "web": null
+    },
+    "disbursals_amt": {
+      "all": 0,
+      "app": null,
+      "tracked": false,
+      "unknown": null,
+      "web": null
+    },
+    "disbursals_first": {
+      "all": 0,
+      "app": null,
+      "tracked": false,
+      "unknown": null,
+      "web": null
+    },
+    "disbursals_first_amt": {
+      "all": 0,
+      "app": null,
+      "tracked": false,
+      "unknown": null,
+      "web": null
+    },
+    "disbursals_repeat": {
+      "all": 0,
+      "app": null,
+      "tracked": false,
+      "unknown": null,
+      "web": null
+    },
+    "disbursals_repeat_amt": {
+      "all": 0,
+      "app": null,
+      "tracked": false,
+      "unknown": null,
+      "web": null
+    },
+    "fees": {
+      "all": 0,
+      "app": 0,
+      "tracked": true,
+      "unknown": 0,
+      "web": 0
+    },
+    "fees_first": {
+      "all": 0,
+      "app": null,
+      "tracked": false,
+      "unknown": null,
+      "web": null
+    },
+    "fees_first_amt": {
+      "all": 0,
+      "app": null,
+      "tracked": false,
+      "unknown": null,
+      "web": null
+    },
+    "fees_repeat": {
+      "all": 0,
+      "app": null,
+      "tracked": false,
+      "unknown": null,
+      "web": null
+    },
+    "fees_repeat_amt": {
+      "all": 0,
+      "app": null,
+      "tracked": false,
+      "unknown": null,
+      "web": null
+    },
+    "repayments": {
+      "all": 0,
+      "app": 0,
+      "tracked": true,
+      "unknown": 0,
+      "web": 0
+    },
+    "signups": {
+      "all": 0,
+      "app": 0,
+      "tracked": true,
+      "unknown": 0,
+      "web": 0
+    }
+  },
+  "cacheable": true,
+  "comparable": {
+    "disbursals": {
+      "all": 0,
+      "app": null,
+      "tracked": false,
+      "unknown": null,
+      "web": null
+    },
+    "disbursals_amt": {
+      "all": 0,
+      "app": null,
+      "tracked": false,
+      "unknown": null,
+      "web": null
+    },
+    "disbursals_first": {
+      "all": 0,
+      "app": null,
+      "tracked": false,
+      "unknown": null,
+      "web": null
+    },
+    "disbursals_first_amt": {
+      "all": 0,
+      "app": null,
+      "tracked": false,
+      "unknown": null,
+      "web": null
+    },
+    "disbursals_repeat": {
+      "all": 0,
+      "app": null,
+      "tracked": false,
+      "unknown": null,
+      "web": null
+    },
+    "disbursals_repeat_amt": {
+      "all": 0,
+      "app": null,
+      "tracked": false,
+      "unknown": null,
+      "web": null
+    },
+    "fees": {
+      "all": 0,
+      "app": 0,
+      "tracked": true,
+      "unknown": 0,
+      "web": 0
+    },
+    "fees_first": {
+      "all": 0,
+      "app": null,
+      "tracked": false,
+      "unknown": null,
+      "web": null
+    },
+    "fees_first_amt": {
+      "all": 0,
+      "app": null,
+      "tracked": false,
+      "unknown": null,
+      "web": null
+    },
+    "fees_repeat": {
+      "all": 0,
+      "app": null,
+      "tracked": false,
+      "unknown": null,
+      "web": null
+    },
+    "fees_repeat_amt": {
+      "all": 0,
+      "app": null,
+      "tracked": false,
+      "unknown": null,
+      "web": null
+    },
+    "repayments": {
+      "all": 0,
+      "app": 0,
+      "tracked": true,
+      "unknown": 0,
+      "web": 0
+    },
+    "signups": {
+      "all": 0,
+      "app": 0,
+      "tracked": true,
+      "unknown": 0,
+      "web": 0
+    }
+  },
+  "content_type": "application/json",
+  "path": "/api/overview/platform-summary",
+  "query": {
+    "date_from": "2025-01-01",
+    "date_to": "2025-01-31"
+  },
+  "status": 200,
+  "tier": "raw"
+}

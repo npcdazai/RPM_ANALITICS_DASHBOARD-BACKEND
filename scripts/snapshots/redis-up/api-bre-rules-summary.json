@@ -1,0 +1,40 @@
+{
+  "body": [
+    {
+      "avg_failed": 0.0,
+      "avg_passed": 13.0,
+      "avg_red_flags": 0.0,
+      "cnt": 9025,
+      "decision_status": "APPROVED"
+    },
+    {
+      "avg_failed": 1.0,
+      "avg_passed": 12.0,
+      "avg_red_flags": 1.0,
+      "cnt": 552,
+      "decision_status": "REJECTED"
+    }
+  ],
+  "cacheable": false,
+  "comparable": [
+    {
+      "avg_failed": 0.0,
+      "avg_passed": 13.0,
+      "avg_red_flags": 0.0,
+      "cnt": 9025,
+      "decision_status": "APPROVED"
+    },
+    {
+      "avg_failed": 1.0,
+      "avg_passed": 12.0,
+      "avg_red_flags": 1.0,
+      "cnt": 552,
+      "decision_status": "REJECTED"
+    }
+  ],
+  "content_type": "application/json",
+  "path": "/api/bre/rules-summary",
+  "query": {},
+  "status": 200,
+  "tier": "raw"
+}

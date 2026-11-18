@@ -1,0 +1,72 @@
+{
+  "body": [
+    {
+      "cnt": 6512,
+      "month": "2026-09",
+      "source": "CreadyLendingPage"
+    },
+    {
+      "cnt": 87245,
+      "month": "2026-09",
+      "source": "cready"
+    },
+    {
+      "cnt": 18096,
+      "month": "2026-10",
+      "source": "CreadyLendingPage"
+    },
+    {
+      "cnt": 12012,
+      "month": "2026-10",
+      "source": "CreditLinks"
+    },
+    {
+      "cnt": 1,
+      "month": "2026-10",
+      "source": "Direct"
+    },
+    {
+      "cnt": 274321,
+      "month": "2026-10",
+      "source": "cready"
+    }
+  ],
+  "cacheable": false,
+  "comparable": [
+    {
+      "cnt": 6512,
+      "month": "2026-09",
+      "source": "CreadyLendingPage"
+    },
+    {
+      "cnt": 87245,
+      "month": "2026-09",
+      "source": "cready"
+    },
+    {
+      "cnt": 18096,
+      "month": "2026-10",
+      "source": "CreadyLendingPage"
+    },
+    {
+      "cnt": 12012,
+      "month": "2026-10",
+      "source": "CreditLinks"
+    },
+    {
+      "cnt": 1,
+      "month": "2026-10",
+      "source": "Direct"
+    },
+    {
+      "cnt": 274321,
+      "month": "2026-10",
+      "source": "cready"
+    }
+  ],
+  "content_type": "application/json",
+  "path": "/api/utm/monthly-source",
+  "query": {},
+  "status": 200,
+  "tier": "normalized"
+}

@@ -1,0 +1,24 @@
+{
+  "body": [
+    {
+      "avg_time": 264266.033880499,
+      "cnt": 7615,
+      "median_time": 98746.0,
+      "step": "disbursement"
+    }
+  ],
+  "cacheable": false,
+  "comparable": [
+    {
+      "avg_time": 264266.033880499,
+      "cnt": 7615,
+      "median_time": 98746.0,
+      "step": "disbursement"
+    }
+  ],
+  "content_type": "application/json",
+  "path": "/api/dropoff/time-analysis",
+  "query": {},
+  "status": 200,
+  "tier": "raw"
+}

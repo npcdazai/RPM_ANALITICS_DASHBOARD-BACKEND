@@ -1,0 +1,76 @@
+{
+  "body": [
+    {
+      "bucket": "<300",
+      "cnt": 0
+    },
+    {
+      "bucket": "300-500",
+      "cnt": 0
+    },
+    {
+      "bucket": "500-650",
+      "cnt": 0
+    },
+    {
+      "bucket": "650-700",
+      "cnt": 0
+    },
+    {
+      "bucket": "700-750",
+      "cnt": 0
+    },
+    {
+      "bucket": "750-800",
+      "cnt": 0
+    },
+    {
+      "bucket": "800-900",
+      "cnt": 0
+    },
+    {
+      "bucket": "900+",
+      "cnt": 0
+    }
+  ],
+  "cacheable": false,
+  "comparable": [
+    {
+      "bucket": "<300",
+      "cnt": 0
+    },
+    {
+      "bucket": "300-500",
+      "cnt": 0
+    },
+    {
+      "bucket": "500-650",
+      "cnt": 0
+    },
+    {
+      "bucket": "650-700",
+      "cnt": 0
+    },
+    {
+      "bucket": "700-750",
+      "cnt": 0
+    },
+    {
+      "bucket": "750-800",
+      "cnt": 0
+    },
+    {
+      "bucket": "800-900",
+      "cnt": 0
+    },
+    {
+      "bucket": "900+",
+      "cnt": 0
+    }
+  ],
+  "content_type": "application/json",
+  "path": "/api/credit/score-buckets",
+  "query": {},
+  "status": 200,
+  "tier": "raw"
+}

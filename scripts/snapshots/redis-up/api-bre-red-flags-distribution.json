@@ -1,0 +1,28 @@
+{
+  "body": [
+    {
+      "cnt": 9025,
+      "red_flags_count": 0
+    },
+    {
+      "cnt": 552,
+      "red_flags_count": 1
+    }
+  ],
+  "cacheable": false,
+  "comparable": [
+    {
+      "cnt": 9025,
+      "red_flags_count": 0
+    },
+    {
+      "cnt": 552,
+      "red_flags_count": 1
+    }
+  ],
+  "content_type": "application/json",
+  "path": "/api/bre/red-flags-distribution",
+  "query": {},
+  "status": 200,
+  "tier": "raw"
+}

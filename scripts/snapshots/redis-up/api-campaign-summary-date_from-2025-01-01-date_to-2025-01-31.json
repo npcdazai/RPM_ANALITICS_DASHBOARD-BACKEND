@@ -1,0 +1,17 @@
+{
+  "body": {
+    "detail": "Campaign data source is unavailable. It is reachable only from the production network — check LeadOps connectivity."
+  },
+  "cacheable": true,
+  "comparable": {
+    "detail": "Campaign data source is unavailable. It is reachable only from the production network — check LeadOps connectivity."
+  },
+  "content_type": "application/json",
+  "path": "/api/campaign/summary",
+  "query": {
+    "date_from": "2025-01-01",
+    "date_to": "2025-01-31"
+  },
+  "status": 503,
+  "tier": "normalized"
+}

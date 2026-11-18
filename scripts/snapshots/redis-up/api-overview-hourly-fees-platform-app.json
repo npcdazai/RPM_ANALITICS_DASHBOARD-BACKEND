@@ -1,0 +1,82 @@
+{
+  "body": [
+    {
+      "hour": 12,
+      "today": 1,
+      "today_amt": 99.0,
+      "yesterday": 1,
+      "yesterday_amt": 99.0
+    },
+    {
+      "hour": 13,
+      "today": 1,
+      "today_amt": 99.0,
+      "yesterday": 0,
+      "yesterday_amt": 0.0
+    },
+    {
+      "hour": 14,
+      "today": 1,
+      "today_amt": 99.0,
+      "yesterday": 0,
+      "yesterday_amt": 0.0
+    },
+    {
+      "hour": 15,
+      "today": 2,
+      "today_amt": 198.0,
+      "yesterday": 0,
+      "yesterday_amt": 0.0
+    },
+    {
+      "hour": 16,
+      "today": 0,
+      "today_amt": 0.0,
+      "yesterday": 1,
+      "yesterday_amt": 99.0
+    },
+    {
+      "hour": 17,
+      "today": 1,
+      "today_amt": 99.0,
+      "yesterday": 0,
+      "yesterday_amt": 0.0
+    },
+    {
+      "hour": 20,
+      "today": 1,
+      "today_amt": 99.0,
+      "yesterday": 0,
+      "yesterday_amt": 0.0
+    },
+    {
+      "hour": 21,
+      "today": 1,
+      "today_amt": 99.0,
+      "yesterday": 0,
+      "yesterday_amt": 0.0
+    }
+  ],
+  "cacheable": true,
+  "comparable": {
+    "__t": "list",
+    "elem": {
+      "__t": "dict",
+      "keys": {
+        "hour": "int",
+        "today": "int",
+        "today_amt": "float",
+        "yesterday": "int",
+        "yesterday_amt": "float"
+      }
+    },
+    "size": "many"
+  },
+  "content_type": "application/json",
+  "path": "/api/overview/hourly-fees",
+  "query": {
+    "platform": "app"
+  },
+  "status": 200,
+  "tier": "structural"
+}

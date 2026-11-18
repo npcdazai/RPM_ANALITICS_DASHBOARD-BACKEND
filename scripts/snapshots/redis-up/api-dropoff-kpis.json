@@ -1,0 +1,20 @@
+{
+  "body": {
+    "completed": 7616,
+    "drop_rate": 0.8,
+    "dropped": 3256,
+    "total_workflows": 404239
+  },
+  "cacheable": false,
+  "comparable": {
+    "completed": 7616,
+    "drop_rate": 0.8,
+    "dropped": 3256,
+    "total_workflows": 404239
+  },
+  "content_type": "application/json",
+  "path": "/api/dropoff/kpis",
+  "query": {},
+  "status": 200,
+  "tier": "normalized"
+}

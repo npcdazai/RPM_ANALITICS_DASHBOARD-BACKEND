@@ -1,0 +1,377 @@
+{
+  "body": {
+    "avg_ticket": 5699,
+    "daily": [
+      {
+        "cnt": 3,
+        "day": "2026-09-13",
+        "total": 11438.0
+      },
+      {
+        "cnt": 1,
+        "day": "2026-09-15",
+        "total": 6000.0
+      },
+      {
+        "cnt": 1,
+        "day": "2026-09-16",
+        "total": 145.0
+      },
+      {
+        "cnt": 2,
+        "day": "2026-09-22",
+        "total": 5224.0
+      },
+      {
+        "cnt": 1,
+        "day": "2026-09-24",
+        "total": 5230.0
+      },
+      {
+        "cnt": 1,
+        "day": "2026-09-26",
+        "total": 4115.0
+      },
+      {
+        "cnt": 2,
+        "day": "2026-09-27",
+        "total": 10454.0
+      },
+      {
+        "cnt": 7,
+        "day": "2026-09-28",
+        "total": 36598.0
+      },
+      {
+        "cnt": 5,
+        "day": "2026-09-29",
+        "total": 26150.0
+      },
+      {
+        "cnt": 10,
+        "day": "2026-09-30",
+        "total": 52300.0
+      },
+      {
+        "cnt": 10,
+        "day": "2026-10-01",
+        "total": 55948.0
+      },
+      {
+        "cnt": 5,
+        "day": "2026-10-02",
+        "total": 27045.0
+      },
+      {
+        "cnt": 25,
+        "day": "2026-10-03",
+        "total": 136318.0
+      },
+      {
+        "cnt": 8,
+        "day": "2026-10-04",
+        "total": 45617.0
+      },
+      {
+        "cnt": 23,
+        "day": "2026-10-05",
+        "total": 121306.0
+      },
+      {
+        "cnt": 10,
+        "day": "2026-10-06",
+        "total": 55115.0
+      },
+      {
+        "cnt": 18,
+        "day": "2026-10-07",
+        "total": 98677.0
+      },
+      {
+        "cnt": 50,
+        "day": "2026-10-08",
+        "total": 270754.0
+      },
+      {
+        "cnt": 29,
+        "day": "2026-10-09",
+        "total": 152512.0
+      },
+      {
+        "cnt": 18,
+        "day": "2026-10-10",
+        "total": 98024.0
+      },
+      {
+        "cnt": 15,
+        "day": "2026-10-11",
+        "total": 84110.0
+      },
+      {
+        "cnt": 22,
+        "day": "2026-10-12",
+        "total": 125414.0
+      },
+      {
+        "cnt": 40,
+        "day": "2026-10-13",
+        "total": 232245.0
+      },
+      {
+        "cnt": 38,
+        "day": "2026-10-14",
+        "total": 213331.0
+      },
+      {
+        "cnt": 25,
+        "day": "2026-10-15",
+        "total": 138887.0
+      },
+      {
+        "cnt": 37,
+        "day": "2026-10-16",
+        "total": 202845.0
+      },
+      {
+        "cnt": 23,
+        "day": "2026-10-17",
+        "total": 131882.0
+      },
+      {
+        "cnt": 31,
+        "day": "2026-10-18",
+        "total": 179572.0
+      },
+      {
+        "cnt": 65,
+        "day": "2026-10-19",
+        "total": 387652.0
+      },
+      {
+        "cnt": 106,
+        "day": "2026-10-20",
+        "total": 642316.0
+      },
+      {
+        "cnt": 57,
+        "day": "2026-10-21",
+        "total": 332546.0
+      },
+      {
+        "cnt": 42,
+        "day": "2026-10-22",
+        "total": 249996.0
+      },
+      {
+        "cnt": 37,
+        "day": "2026-10-23",
+        "total": 223334.0
+      },
+      {
+        "cnt": 34,
+        "day": "2026-10-24",
+        "total": 191954.0
+      },
+      {
+        "cnt": 31,
+        "day": "2026-10-25",
+        "total": 190729.0
+      },
+      {
+        "cnt": 67,
+        "day": "2026-10-26",
+        "total": 377623.0
+      }
+    ],
+    "lenders": [
+      {
+        "last_30_amt": 2770959.0,
+        "last_30_cnt": 450,
+        "last_7_amt": 1492284.0,
+        "last_7_cnt": 239,
+        "lender_name": "RULOANS FINANCIAL SERVICES P LTD",
+        "mtd_amt": 2770959.0,
+        "mtd_cnt": 450,
+        "today_amt": 130851.0,
+        "today_cnt": 20,
+        "yesterday_amt": 146809.0,
+        "yesterday_cnt": 23
+      },
+      {
+        "last_30_amt": 2320295.0,
+        "last_30_cnt": 440,
+        "last_7_amt": 716214.0,
+        "last_7_cnt": 135,
+        "lender_name": "FINTREE FINANCE PRIVATE LIMITED",
+        "mtd_amt": 2194793.0,
+        "mtd_cnt": 416,
+        "today_amt": 246772.0,
+        "today_cnt": 47,
+        "yesterday_amt": 43920.0,
+        "yesterday_cnt": 8
+      }
+    ],
+    "monthly": [
+      {
+        "cnt": 33,
+        "month": "2026-09",
+        "total": 157654.0
+      },
+      {
+        "cnt": 866,
+        "month": "2026-10",
+        "total": 4965752.0
+      }
+    ],
+    "payment_methods": [
+      {
+        "cnt": 823,
+        "method": "upi"
+      },
+      {
+        "cnt": 67,
+        "method": "other"
+      },
+      {
+        "cnt": 2,
+        "method": "net_banking"
+      },
+      {
+        "cnt": 2,
+        "method": "debit_card"
+      },
+      {
+        "cnt": 2,
+        "method": "wallet"
+      },
+      {
+        "cnt": 2,
+        "method": "mw"
+      },
+      {
+        "cnt": 1,
+        "method": "EasyCollect"
+      }
+    ],
+    "pending_amt": 3028292.0,
+    "pending_cnt": 562,
+    "ticket_buckets": [
+      {
+        "bucket": "<2K",
+        "cnt": 7
+      },
+      {
+        "bucket": "2-5K",
+        "cnt": 4
+      },
+      {
+        "bucket": "5-10K",
+        "cnt": 887
+      },
+      {
+        "bucket": "10-20K",
+        "cnt": 1
+      },
+      {
+        "bucket": "20-50K",
+        "cnt": 0
+      },
+      {
+        "bucket": "50K+",
+        "cnt": 0
+      }
+    ],
+    "today_amt": 377623.0,
+    "today_cnt": 67,
+    "total_amt": 5123406.0,
+    "total_cnt": 899,
+    "yesterday_amt": 190729.0,
+    "yesterday_cnt": 31
+  },
+  "cacheable": true,
+  "comparable": {
+    "__t": "dict",
+    "keys": {
+      "avg_ticket": "int",
+      "daily": {
+        "__t": "list",
+        "elem": {
+          "__t": "dict",
+          "keys": {
+            "cnt": "int",
+            "day": "str",
+            "total": "float"
+          }
+        },
+        "size": "many"
+      },
+      "lenders": {
+        "__t": "list",
+        "elem": {
+          "__t": "dict",
+          "keys": {
+            "last_30_amt": "float",
+            "last_30_cnt": "int",
+            "last_7_amt": "float",
+            "last_7_cnt": "int",
+            "lender_name": "str",
+            "mtd_amt": "float",
+            "mtd_cnt": "int",
+            "today_amt": "float",
+            "today_cnt": "int",
+            "yesterday_amt": "float",
+            "yesterday_cnt": "int"
+          }
+        },
+        "size": "many"
+      },
+      "monthly": {
+        "__t": "list",
+        "elem": {
+          "__t": "dict",
+          "keys": {
+            "cnt": "int",
+            "month": "str",
+            "total": "float"
+          }
+        },
+        "size": "many"
+      },
+      "payment_methods": {
+        "__t": "list",
+        "elem": {
+          "__t": "dict",
+          "keys": {
+            "cnt": "int",
+            "method": "str"
+          }
+        },
+        "size": "many"
+      },
+      "pending_amt": "float",
+      "pending_cnt": "int",
+      "ticket_buckets": {
+        "__t": "list",
+        "elem": {
+          "__t": "dict",
+          "keys": {
+            "bucket": "str",
+            "cnt": "int"
+          }
+        },
+        "size": "many"
+      },
+      "today_amt": "float",
+      "today_cnt": "int",
+      "total_amt": "float",
+      "total_cnt": "int",
+      "yesterday_amt": "float",
+      "yesterday_cnt": "int"
+    }
+  },
+  "content_type": "application/json",
+  "path": "/api/repayments/summary",
+  "query": {},
+  "status": 200,
+  "tier": "structural"
+}

@@ -1,0 +1,28 @@
+{
+  "body": [
+    {
+      "cnt": 76714,
+      "month": "2026-09"
+    },
+    {
+      "cnt": 227800,
+      "month": "2026-10"
+    }
+  ],
+  "cacheable": false,
+  "comparable": [
+    {
+      "cnt": 76714,
+      "month": "2026-09"
+    },
+    {
+      "cnt": 227800,
+      "month": "2026-10"
+    }
+  ],
+  "content_type": "application/json",
+  "path": "/api/kyc/monthly-kyc",
+  "query": {},
+  "status": 200,
+  "tier": "normalized"
+}

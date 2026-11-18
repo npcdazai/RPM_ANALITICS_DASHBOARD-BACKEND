@@ -1,0 +1,54 @@
+{
+  "body": [
+    {
+      "conversion": 73.9,
+      "kyc": 227800,
+      "month": "2026-10",
+      "not_started": 80384,
+      "signups": 308184
+    },
+    {
+      "conversion": 81.0,
+      "kyc": 76714,
+      "month": "2026-09",
+      "not_started": 18043,
+      "signups": 94757
+    },
+    {
+      "conversion": 0.0,
+      "kyc": 0,
+      "month": "2025-07",
+      "not_started": 6,
+      "signups": 6
+    }
+  ],
+  "cacheable": false,
+  "comparable": [
+    {
+      "conversion": 73.9,
+      "kyc": 227800,
+      "month": "2026-10",
+      "not_started": 80384,
+      "signups": 308184
+    },
+    {
+      "conversion": 81.0,
+      "kyc": 76714,
+      "month": "2026-09",
+      "not_started": 18043,
+      "signups": 94757
+    },
+    {
+      "conversion": 0.0,
+      "kyc": 0,
+      "month": "2025-07",
+      "not_started": 6,
+      "signups": 6
+    }
+  ],
+  "content_type": "application/json",
+  "path": "/api/kyc/monthly-conversion",
+  "query": {},
+  "status": 200,
+  "tier": "normalized"
+}

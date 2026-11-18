@@ -1,0 +1,56 @@
+{
+  "body": {
+    "avg_ticket": 5205,
+    "pending_amt": 10196000.0,
+    "pending_approval_amt": 7454000.0,
+    "pending_approval_cnt": 1437,
+    "pending_cnt": 1940,
+    "ready_amt": 761000.0,
+    "ready_by_lender": [
+      {
+        "amt": 416000.0,
+        "cnt": 100,
+        "lender_name": "FINTREE FINANCE PRIVATE LIMITED"
+      },
+      {
+        "amt": 345000.0,
+        "cnt": 54,
+        "lender_name": "RULOANS FINANCIAL SERVICES P LTD"
+      }
+    ],
+    "ready_cnt": 154,
+    "total_disb": 7637,
+    "total_gross": 39747000.0,
+    "total_net": 32711781.0
+  },
+  "cacheable": false,
+  "comparable": {
+    "avg_ticket": 5205,
+    "pending_amt": 10196000.0,
+    "pending_approval_amt": 7454000.0,
+    "pending_approval_cnt": 1437,
+    "pending_cnt": 1940,
+    "ready_amt": 761000.0,
+    "ready_by_lender": [
+      {
+        "amt": 416000.0,
+        "cnt": 100,
+        "lender_name": "FINTREE FINANCE PRIVATE LIMITED"
+      },
+      {
+        "amt": 345000.0,
+        "cnt": 54,
+        "lender_name": "RULOANS FINANCIAL SERVICES P LTD"
+      }
+    ],
+    "ready_cnt": 154,
+    "total_disb": 7637,
+    "total_gross": 39747000.0,
+    "total_net": 32711781.0
+  },
+  "content_type": "application/json",
+  "path": "/api/disbursements/kpis",
+  "query": {},
+  "status": 200,
+  "tier": "normalized"
+}

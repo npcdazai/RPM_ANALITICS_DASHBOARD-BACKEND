@@ -1,0 +1,36 @@
+{
+  "body": [
+    {
+      "cnt": 2007,
+      "gross": 10304000.0,
+      "month": "2026-09",
+      "net": 8480192.0
+    },
+    {
+      "cnt": 5630,
+      "gross": 29443000.0,
+      "month": "2026-10",
+      "net": 24231589.0
+    }
+  ],
+  "cacheable": false,
+  "comparable": [
+    {
+      "cnt": 2007,
+      "gross": 10304000.0,
+      "month": "2026-09",
+      "net": 8480192.0
+    },
+    {
+      "cnt": 5630,
+      "gross": 29443000.0,
+      "month": "2026-10",
+      "net": 24231589.0
+    }
+  ],
+  "content_type": "application/json",
+  "path": "/api/disbursements/monthly",
+  "query": {},
+  "status": 200,
+  "tier": "normalized"
+}

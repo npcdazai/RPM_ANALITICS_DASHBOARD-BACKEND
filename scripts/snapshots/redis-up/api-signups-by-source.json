@@ -1,0 +1,44 @@
+{
+  "body": [
+    {
+      "cnt": 361563,
+      "source": "cready"
+    },
+    {
+      "cnt": 24608,
+      "source": "CreadyLendingPage"
+    },
+    {
+      "cnt": 12012,
+      "source": "CreditLinks"
+    },
+    {
+      "cnt": 1,
+      "source": "Direct / Unknown"
+    }
+  ],
+  "cacheable": false,
+  "comparable": [
+    {
+      "cnt": 361563,
+      "source": "cready"
+    },
+    {
+      "cnt": 24608,
+      "source": "CreadyLendingPage"
+    },
+    {
+      "cnt": 12012,
+      "source": "CreditLinks"
+    },
+    {
+      "cnt": 1,
+      "source": "Direct / Unknown"
+    }
+  ],
+  "content_type": "application/json",
+  "path": "/api/signups/by-source",
+  "query": {},
+  "status": 200,
+  "tier": "raw"
+}

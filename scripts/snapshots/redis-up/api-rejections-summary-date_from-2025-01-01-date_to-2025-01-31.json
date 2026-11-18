@@ -1,0 +1,35 @@
+{
+  "body": {
+    "by_entity": [],
+    "by_stage": [],
+    "distinct_entities": 0,
+    "distinct_reasons": 0,
+    "monthly": [],
+    "reasons": [],
+    "rejection_rate": 0,
+    "top_reason": "—",
+    "total_rejected": 0,
+    "total_workflows": 0
+  },
+  "cacheable": true,
+  "comparable": {
+    "by_entity": [],
+    "by_stage": [],
+    "distinct_entities": 0,
+    "distinct_reasons": 0,
+    "monthly": [],
+    "reasons": [],
+    "rejection_rate": 0,
+    "top_reason": "—",
+    "total_rejected": 0,
+    "total_workflows": 0
+  },
+  "content_type": "application/json",
+  "path": "/api/rejections/summary",
+  "query": {
+    "date_from": "2025-01-01",
+    "date_to": "2025-01-31"
+  },
+  "status": 200,
+  "tier": "normalized"
+}

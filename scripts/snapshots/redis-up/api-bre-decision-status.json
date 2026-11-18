@@ -1,0 +1,28 @@
+{
+  "body": [
+    {
+      "cnt": 9025,
+      "status": "APPROVED"
+    },
+    {
+      "cnt": 552,
+      "status": "REJECTED"
+    }
+  ],
+  "cacheable": false,
+  "comparable": [
+    {
+      "cnt": 9025,
+      "status": "APPROVED"
+    },
+    {
+      "cnt": 552,
+      "status": "REJECTED"
+    }
+  ],
+  "content_type": "application/json",
+  "path": "/api/bre/decision-status",
+  "query": {},
+  "status": 200,
+  "tier": "raw"
+}
