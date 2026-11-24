@@ -37,6 +37,24 @@ from app.core import metrics
 logger = logging.getLogger("rpm.request")
 
 
+class _UvicornAccessLogPathFilter(logging.Filter):
+    """Remove query strings from Uvicorn's default access log request line.
+
+    The structured request logger already records only the URL path. Uvicorn's
+    built-in access logger includes the query string, which can contain the
+    short-lived token used by the EventSource endpoint.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str):
+            record.args = (*args[:2], args[2].split("?", 1)[0], *args[3:])
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(_UvicornAccessLogPathFilter())
+
+
 def _route_template(request: Request) -> str:
     """Route template (e.g. `/api/admin/users/{user_id}/role`), never the raw
     path, so the latency metric's label set stays bounded."""
