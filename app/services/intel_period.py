@@ -164,6 +164,136 @@ def followup(f: dict, d0: date, d1: date, now: datetime, w: int) -> list[tuple]:
             (f"Sent → disbursal within {w} d", I.r(row["n3"], row["nb"]), int(row["nb"]))]
 
 
+def _daily_event_aggregate(
+    f: dict, rules: dict, ranges: list[tuple[date, date]], *, group: str | None = None,
+    lender_filter: bool = True, channel_filter: bool = True,
+) -> dict[tuple[str | None, date], dict]:
+    """Sargable daily event rollup for the DoD / WoW page.
+
+    Keep each event's date predicate in its own UNION branch so PostgreSQL can
+    use the corresponding event-date index. A single OR across every timestamp
+    in journey_facts made even a two-day comparison take over a minute.
+    """
+    if not ranges:
+        return {}
+    if group not in (None, "channel", "campaign_family", "lender"):
+        raise ValueError("unsupported daily group")
+
+    lo = min(start for start, _ in ranges)
+    hi = max(end for _, end in ranges)
+    b = I.Binder({"d0": lo.isoformat(), "d1": hi.isoformat()})
+    where_filters = I.filters_sql(f, b, "f", lender=lender_filter, channel=channel_filter)
+    group_expr = f"f.{group}" if group else "NULL::text"
+    direct_param = b([str(x) for x in (rules.get("direct_channels") or [])] or ["__none__"])
+    is_direct = f"(f.utm_source = ANY({direct_param}::text[]) OR f.channel = ANY({direct_param}::text[]))"
+    share, share_window = I._share_exprs(rules, b, "f")
+    af_lag = "(f.af_at - f.signup_at)"
+    af_window = f"make_interval(secs => {share_window} * 86400)"
+    af_eligible = f"(NOT {is_direct} AND {af_lag} <= {af_window})"
+    af_late = f"(NOT {is_direct} AND NOT COALESCE({af_lag} <= {af_window}, FALSE))"
+    partner_share = f"CASE WHEN {af_eligible} THEN ROUND(COALESCE(f.af_amount, 0) * ({share}), 2) ELSE 0 END"
+    client_share, _settle_days = I._lender_exprs(rules, b, "f")
+    gst = b(1 + float(rules.get("gst_pct", 18.0)) / 100.0)
+    qm_commission = f"ROUND((COALESCE(f.processing_fee, 0) - COALESCE(f.principal_amount, 0) * ({client_share})) / {gst}, 2)"
+
+    metric_types = {
+        "signups": "bigint", "af_paid": "bigint", "af_amount": "numeric",
+        "eligible_af": "bigint", "late_af": "bigint", "partner_share": "numeric",
+        "af_retained": "numeric", "submitted": "bigint", "approved": "bigint",
+        "lender_rejected": "bigint", "screening_exit": "bigint", "disbursed": "bigint",
+        "new_disb": "bigint", "repeat_disb": "bigint", "principal": "numeric",
+        "new_amt": "numeric", "repeat_amt": "numeric", "pf": "numeric",
+        "qm_commission": "numeric",
+    }
+
+    def branch(day_col: str, condition: str, values: dict[str, str]) -> str:
+        select = [f"{group_expr} AS _group", f"{day_col}::date AS day"]
+        for key, sql_type in metric_types.items():
+            select.append(f"{values.get(key, f'0::{sql_type}')} AS {key}")
+        return (f"SELECT {', '.join(select)} FROM {I.FACTS} f "
+                f"WHERE {where_filters} AND ({condition}) GROUP BY 1, 2")
+
+    branches = [
+        branch("f.signup_at", I.in_range("f.signup_at"), {"signups": "COUNT(*)"}),
+        branch("f.af_at", f"f.af_paid AND {I.in_range('f.af_at')}", {
+            "af_paid": "COUNT(*)", "af_amount": "COALESCE(SUM(f.af_amount), 0)",
+            "eligible_af": f"COUNT(*) FILTER (WHERE {af_eligible})",
+            "late_af": f"COUNT(*) FILTER (WHERE {af_late})",
+            "partner_share": f"COALESCE(SUM({partner_share}), 0)",
+            "af_retained": f"COALESCE(SUM(COALESCE(f.af_amount, 0) - ({partner_share})), 0)",
+        }),
+        branch("f.submitted_at", f"f.submitted AND {I.in_range('f.submitted_at')}", {"submitted": "COUNT(*)"}),
+        branch("f.approved_at", f"f.approved AND {I.in_range('f.approved_at')}", {"approved": "COUNT(*)"}),
+        branch("COALESCE(f.lender_rejected_at, f.last_activity_at)",
+               f"f.lender_rejected AND {I.in_range('COALESCE(f.lender_rejected_at, f.last_activity_at)')}",
+               {"lender_rejected": "COUNT(*)"}),
+        branch("f.last_activity_at", f"f.screening_exit AND {I.in_range('f.last_activity_at')}",
+               {"screening_exit": "COUNT(*)"}),
+        branch("f.disbursed_at", f"f.disbursed AND {I.in_range('f.disbursed_at')}", {
+            "disbursed": "COUNT(*)",
+            "new_disb": "COUNT(*) FILTER (WHERE NOT COALESCE(f.repeat_loan, FALSE))",
+            "repeat_disb": "COUNT(*) FILTER (WHERE COALESCE(f.repeat_loan, FALSE))",
+            "principal": "COALESCE(SUM(f.principal_amount), 0)",
+            "new_amt": "COALESCE(SUM(f.principal_amount) FILTER (WHERE NOT COALESCE(f.repeat_loan, FALSE)), 0)",
+            "repeat_amt": "COALESCE(SUM(f.principal_amount) FILTER (WHERE COALESCE(f.repeat_loan, FALSE)), 0)",
+            "pf": "COALESCE(SUM(f.processing_fee), 0)",
+            "qm_commission": f"COALESCE(SUM({qm_commission}), 0)",
+        }),
+    ]
+    sums = []
+    for key, sql_type in metric_types.items():
+        agg = f"SUM({key})"
+        sums.append(f"COALESCE({agg}, 0)::bigint AS {key}" if sql_type == "bigint"
+                    else f"COALESCE({agg}, 0) AS {key}")
+    rows = run_query(
+        f"WITH _events AS ({' UNION ALL '.join(branches)}) "
+        f"SELECT _group, day, {', '.join(sums)} FROM _events GROUP BY _group, day ORDER BY _group, day",
+        b.params,
+    )
+    return {(row["_group"], row["day"]): row for row in rows}
+
+def followup_pair(f: dict, cur: tuple[date, date], prev: tuple[date, date], now: datetime, w: int):
+    """Compute both daily comparison follow-up rows in one indexed scan."""
+    b = I.Binder({"now": now, "w": int(w)})
+    ranges = {}
+    for tag, (start, end) in (("c", cur), ("p", prev)):
+        b.params[f"{tag}0"], b.params[f"{tag}1"] = start.isoformat(), end.isoformat()
+        ranges[tag] = lambda col, tag=tag: (
+            f"({col} >= %({tag}0)s::date AND {col} < (%({tag}1)s::date + 1))"
+        )
+
+    def metrics(tag: str) -> str:
+        r = ranges[tag]
+        win = "make_interval(days => %(w)s)"
+        return ", ".join((
+            f"COUNT(*) FILTER (WHERE {r('f.signup_at')} AND f.signup_at + {win} <= %(now)s) AS {tag}_ns",
+            f"COUNT(*) FILTER (WHERE {r('f.signup_at')} AND f.signup_at + {win} <= %(now)s AND f.af_paid AND f.af_at <= f.signup_at + {win}) AS {tag}_n1",
+            f"COUNT(*) FILTER (WHERE {r('f.af_at')} AND f.af_at + {win} <= %(now)s) AS {tag}_na",
+            f"COUNT(*) FILTER (WHERE {r('f.af_at')} AND f.af_at + {win} <= %(now)s AND f.disbursed AND f.disbursed_at <= f.af_at + {win}) AS {tag}_n2",
+            f"COUNT(*) FILTER (WHERE {r('f.submitted_at')} AND f.submitted_at + {win} <= %(now)s) AS {tag}_nb",
+            f"COUNT(*) FILTER (WHERE {r('f.submitted_at')} AND f.submitted_at + {win} <= %(now)s AND f.disbursed AND f.disbursed_at <= f.submitted_at + {win}) AS {tag}_n3",
+        ))
+
+    relevant = []
+    for tag in ("c", "p"):
+        r = ranges[tag]
+        relevant.extend((r("f.signup_at"), f"(f.af_paid AND {r('f.af_at')})",
+                         f"(f.submitted AND {r('f.submitted_at')})"))
+    filters = I.filters_sql(f, b, "f")
+    row = run_query(
+        f"SELECT {metrics('c')}, {metrics('p')} FROM {I.FACTS} f "
+        f"WHERE {filters} AND ({' OR '.join(relevant)})", b.params,
+    )[0]
+
+    def unpack(tag: str) -> list[tuple]:
+        return [
+            (f"Signup → AF within {w} d", I.r(row[f"{tag}_n1"], row[f"{tag}_ns"]), int(row[f"{tag}_ns"])),
+            (f"AF → disbursal within {w} d", I.r(row[f"{tag}_n2"], row[f"{tag}_na"]), int(row[f"{tag}_na"])),
+            (f"Sent → disbursal within {w} d", I.r(row[f"{tag}_n3"], row[f"{tag}_nb"]), int(row[f"{tag}_nb"])),
+        ]
+
+    return unpack("c"), unpack("p")
+
 def _best_day(f: dict, day: date, by: str) -> tuple[date, int] | None:
     col_ = {"disbursed": "disbursed_at", "af_paid": "af_at", "signups": "signup_at"}.get(by, "disbursed_at")
     b = I.Binder({"day": day.isoformat()})
@@ -254,7 +384,14 @@ def page_period(f: dict, grain: str) -> dict:
     cost_rows = I.campaign_cost_rows(min(prev[0], cur[0]).isoformat(), max(cur[1], prev[1]).isoformat())
     hist_used = [h for h in hist if h[1] >= first_day]
     ranges = [cur, prev] + [(s, e) for s, e, _ in hist_used]
-    raw = multi_agg(f, rules, ranges).get(None) or [{} for _ in ranges]
+    if grain == "daily":
+        daily_ranges = [cur, prev] + [(start, end) for start, end, _ in hist_used]
+        daily_rows = _daily_event_aggregate(f, rules, daily_ranges)
+        history_rows = {day: row for (key, day), row in daily_rows.items() if key is None}
+        raw = [history_rows.get(cur[0], {}), history_rows.get(prev[0], {})]
+    else:
+        raw = multi_agg(f, rules, ranges).get(None) or [{} for _ in ranges]
+        history_rows = {start: row for (start, _, _), row in zip(hist_used, raw[2:])}
     A = finish(raw[0], cur, rules, wa_cost_for(cost_rows, cur))
     B = finish(raw[1], prev, rules, wa_cost_for(cost_rows, prev))
     has_prev = prev[1] >= first_day
@@ -265,14 +402,18 @@ def page_period(f: dict, grain: str) -> dict:
         led.append({"metric": lab, "cur": A.get(k), "prev": B.get(k) if has_prev else None,
                     "abs": ab, "rel": rel, "fmt": fmt})
     w = int(f.get("follow") or 7)
-    fa, fb = followup(f, cur[0], cur[1], now, w), followup(f, prev[0], prev[1], now, w)
+    if grain == "daily":
+        fa, fb = followup_pair(f, cur, prev, now, w)
+    else:
+        fa, fb = followup(f, cur[0], cur[1], now, w), followup(f, prev[0], prev[1], now, w)
     for (lab, ra, na), (_, rb, nb) in zip(fa, fb):
         led.append({"metric": lab + " (pp)", "cur": ra, "prev": rb,
                     "abs": None if ra is None or rb is None else ra - rb, "rel": None,
                     "fmt": "pct", "note": f"{na:,} vs {nb:,} matured"})
 
     H = []
-    for (s, e, lab), row in zip(hist_used, raw[2:]):
+    for s, e, lab in hist_used:
+        row = history_rows.get(s, {})
         # the portal's hist agg passes the whole campaign-cost frame, filtered to the range
         x = finish(row, (s, e), rules, wa_cost_for(cost_rows, (s, e)))
         H.append({"period": lab, "signups": x["signups"], "af_paid": x["af_paid"], "af_amount": x["af_amount"],
@@ -282,20 +423,41 @@ def page_period(f: dict, grain: str) -> dict:
 
     dim = I.dim_col(f)
     ch = []
-    for nm, (ra, rb) in sorted(((k, v) for k, v in multi_agg(f, rules, [cur, prev], group=f"{dim}").items()
-                                if k is not None), key=lambda kv: kv[0]):
-        a, b = finish(ra, cur), finish(rb, prev)
-        if a["signups"] or b["signups"]:
-            ch.append({"name": nm, "signups": a["signups"], "signups_prev": b["signups"], "af_paid": a["af_paid"],
-                       "af_prev": b["af_paid"], "disbursed": a["disbursed"], "disb_prev": b["disbursed"]})
+    if grain == "daily":
+        ch_rows = _daily_event_aggregate(f, rules, [cur, prev], group=dim)
+        ch_by_name: dict[str, dict[date, dict]] = {}
+        for (name, event_day), row in ch_rows.items():
+            if name is not None:
+                ch_by_name.setdefault(name, {})[event_day] = row
+        for name, by_day in sorted(ch_by_name.items(), key=lambda item: str(item[0])):
+            a = finish(by_day.get(cur[0], {}), cur)
+            b = finish(by_day.get(prev[0], {}), prev)
+            if a["signups"] or b["signups"]:
+                ch.append({"name": name, "signups": a["signups"], "signups_prev": b["signups"],
+                           "af_paid": a["af_paid"], "af_prev": b["af_paid"],
+                           "disbursed": a["disbursed"], "disb_prev": b["disbursed"]})
+    else:
+        for nm, (ra, rb) in sorted(((k, v) for k, v in multi_agg(f, rules, [cur, prev], group=f"{dim}").items()
+                                    if k is not None), key=lambda kv: kv[0]):
+            a, b = finish(ra, cur), finish(rb, prev)
+            if a["signups"] or b["signups"]:
+                ch.append({"name": nm, "signups": a["signups"], "signups_prev": b["signups"], "af_paid": a["af_paid"],
+                           "af_prev": b["af_paid"], "disbursed": a["disbursed"], "disb_prev": b["disbursed"]})
 
     # every lender of the channel-sliced data + Overall; lender slicer ignored
     bq = I.Binder()
     lenders = sorted(x["lender"] for x in run_query(
         f"SELECT DISTINCT f.lender FROM {I.FACTS} f WHERE f.lender IS NOT NULL AND "
         f"{I.filters_sql(f, bq, 'f', lender=False)}", bq.params))
-    by_l = multi_agg(f, rules, [cur, prev], group="lender", lender_filter=False)
-    ov = multi_agg(f, rules, [cur, prev], lender_filter=False).get(None) or [{}, {}]
+    if grain == "daily":
+        lender_rows = _daily_event_aggregate(f, rules, [cur, prev], group="lender", lender_filter=False)
+        by_l = {lender: [lender_rows.get((lender, cur[0]), {}), lender_rows.get((lender, prev[0]), {})]
+                for lender in lenders}
+        overall_rows = _daily_event_aggregate(f, rules, [cur, prev], lender_filter=False)
+        ov = [overall_rows.get((None, cur[0]), {}), overall_rows.get((None, prev[0]), {})]
+    else:
+        by_l = multi_agg(f, rules, [cur, prev], group="lender", lender_filter=False)
+        ov = multi_agg(f, rules, [cur, prev], lender_filter=False).get(None) or [{}, {}]
     lend = []
     for name, (ra, rb) in [(I.lender_name(L), by_l.get(L, [{}, {}])) for L in lenders] + [("Overall", ov)]:
         a, b = finish(ra, cur), finish(rb, prev)
