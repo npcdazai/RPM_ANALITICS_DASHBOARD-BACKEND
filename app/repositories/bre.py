@@ -11,6 +11,12 @@ Note on duplicates:
     endpoint ships). Preserved verbatim to avoid changing payload shape.
 """
 from app.core.database import run_query
+from app.repositories import rollups
+
+
+def _rollup_or_live(rows, sql: str):
+    """Rollup rows when the rollup is ready, else the original live query."""
+    return rows if rows is not None else run_query(sql)
 
 
 _SQL_KPIS = """
@@ -199,15 +205,17 @@ def fetch_lender_distribution() -> list[dict]:
 
 
 def fetch_monthly_trend() -> list[dict]:
-    return run_query(_SQL_MONTHLY_TREND)
+    return _rollup_or_live(rollups.bre_monthly_trend(), _SQL_MONTHLY_TREND)
 
 
 def fetch_processing_time_trend_summary() -> list[dict]:
-    return run_query(_SQL_PROCESSING_TIME_TREND_SUMMARY)
+    return _rollup_or_live(rollups.bre_processing_trend("avg_time"),
+                           _SQL_PROCESSING_TIME_TREND_SUMMARY)
 
 
 def fetch_processing_time_trend() -> list[dict]:
-    return run_query(_SQL_PROCESSING_TIME_TREND)
+    return _rollup_or_live(rollups.bre_processing_trend("avg_processing_time"),
+                           _SQL_PROCESSING_TIME_TREND)
 
 
 def fetch_avg_rules_passed() -> float:

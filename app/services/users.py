@@ -22,6 +22,7 @@ from typing import Optional
 
 from fastapi import HTTPException, Request, status
 
+from app.core import auth_cache
 from app.core.password_policy import validate_password
 from app.core.roles import UserPrincipal
 from app.core.security import hash_password
@@ -75,6 +76,7 @@ def change_role(
         _guard_last_superadmin(target["id"], "refusing to demote the only superadmin")
 
     users_repo.update_role(user_id, role)
+    auth_cache.invalidate_user(target["username"])
     audit.write(
         "admin.user.role_changed",
         "ok",
@@ -104,6 +106,7 @@ def reset_password(
     # user — a stolen session should not survive its own credentials being
     # rotated.
     users_repo.bump_token_version(user_id)
+    auth_cache.invalidate_user(target["username"])
     audit.write(
         "admin.user.password_reset",
         "ok",
@@ -124,6 +127,7 @@ def force_logout(
     invalid on its next request. Does not touch the password."""
     target = _require_user(user_id)
     users_repo.bump_token_version(user_id)
+    auth_cache.invalidate_user(target["username"])
     audit.write(
         "admin.user.force_logout",
         "ok",
@@ -148,6 +152,7 @@ def set_disabled(
         _guard_last_superadmin(user_id, "refusing to disable the only superadmin")
 
     users_repo.set_disabled(user_id, disabled)
+    auth_cache.invalidate_user(target["username"])
     audit.write(
         "admin.user.disabled",
         "ok",

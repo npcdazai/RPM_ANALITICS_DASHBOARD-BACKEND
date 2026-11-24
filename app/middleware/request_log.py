@@ -31,8 +31,18 @@ from typing import Any
 from fastapi import Request
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from app.core import metrics
+
 
 logger = logging.getLogger("rpm.request")
+
+
+def _route_template(request: Request) -> str:
+    """Route template (e.g. `/api/admin/users/{user_id}/role`), never the raw
+    path, so the latency metric's label set stays bounded."""
+    route = request.scope.get("route")
+    path = getattr(route, "path", None)
+    return path or "unmatched"
 
 
 def _request_id(request: Request) -> str:
@@ -107,12 +117,20 @@ class RequestLoggingMiddleware(BaseHTTPMiddleware):
         *,
         error: bool,
     ) -> None:
+        route = _route_template(request)
+        try:
+            metrics.HTTP_LATENCY.labels(
+                request.method, route, f"{status // 100}xx",
+            ).observe(latency_ms / 1000.0)
+        except Exception:  # noqa: BLE001 — metrics must never break logging
+            pass
         user = getattr(request.state, "user", None)  # UserPrincipal | None
         record: dict[str, Any] = {
             "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             "request_id": rid,
             "method": request.method,
             "path": request.url.path,
+            "route": route,
             "status": status,
             "latency_ms": latency_ms,
             "user": getattr(user, "username", None),

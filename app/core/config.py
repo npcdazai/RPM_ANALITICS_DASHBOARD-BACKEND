@@ -41,11 +41,12 @@ if DB_HOST not in ("localhost", "127.0.0.1", "::1") and not os.getenv("ALLOW_REM
     # deployment keeps Postgres on localhost (or reaches it through a tunnel or
     # private network), so an unexpected remote host is worth a loud warning —
     # not a hard failure, because local development legitimately needs it.
+    # The host value itself is deliberately not logged: logs are shipped and
+    # retained more widely than the .env file.
     logger.warning(
-        "DB_HOST is not local (%s). Prefer a private address or an SSH tunnel, "
+        "DB_HOST is not local. Prefer a private address or an SSH tunnel, "
         "and a dedicated read-only role rather than an admin account. "
-        "Set ALLOW_REMOTE_DB=1 to silence this.",
-        DB_HOST,
+        "Set ALLOW_REMOTE_DB=1 to silence this."
     )
 
 # ── Dashboard login ───────────────────────────────────────────────────────────
@@ -137,6 +138,18 @@ LEADOPS_PORT = int(os.getenv("LEADOPS_PORT") or "5432")
 LEADOPS_USER = os.getenv("LEADOPS_USER", "")
 LEADOPS_PASSWORD = os.getenv("LEADOPS_PASSWORD", "")
 LEADOPS_DATABASE = os.getenv("LEADOPS_DATABASE", "")
+
+# ── WhatsApp campaign DB (portal's quickmoney_campaigns) ─────────────────────
+# Read ONLY by the import worker (app/workers/campaigns_import.py), never on the
+# request path. Optional: unset = the campaigns page shows its last import.
+CAMPAIGNS_DB_HOST = os.getenv("CAMPAIGNS_DB_HOST", "")
+CAMPAIGNS_DB_PORT = int(os.getenv("CAMPAIGNS_DB_PORT") or "5432")
+CAMPAIGNS_DB_USER = os.getenv("CAMPAIGNS_DB_USER", "")
+CAMPAIGNS_DB_PASSWORD = os.getenv("CAMPAIGNS_DB_PASSWORD", "")
+CAMPAIGNS_DB_NAME = os.getenv("CAMPAIGNS_DB_NAME", "quickmoney_campaigns")
+# Pepper of the phone hash joining journeys to campaign touches. Must be the
+# same for the rollup worker and the campaign import (both read this env var).
+CAMPAIGN_PHONE_PEPPER = os.getenv("CAMPAIGN_PHONE_PEPPER", "")
 
 if not JWT_SECRET:
     # A per-process random key breaks auth in any real deployment: tokens are

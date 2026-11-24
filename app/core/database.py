@@ -24,11 +24,21 @@ import time
 import psycopg2
 import psycopg2.extras
 import psycopg2.pool
+from app.core import metrics
 from app.core.config import (
     DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME, DB_MAX_CONNECTIONS,
 )
 
 logger = logging.getLogger("rpm.db")
+
+
+def _report_pool(name: str, pool) -> None:
+    """Publish in-use / max for a psycopg2 pool. Reads the pool's own
+    bookkeeping (no I/O); never raises."""
+    try:
+        metrics.set_pool(name, len(getattr(pool, "_used", {})), int(pool.maxconn))
+    except Exception:  # noqa: BLE001 — metrics must never break a query
+        pass
 
 # statement_timeout is the important one: without it a slow Branch query holds
 # its connection indefinitely (observed: 42 minutes), and an abandoned HTTP
@@ -173,12 +183,16 @@ def run_write(sql: str, params=None) -> int:
 
     pool = _get_write_pool()
     conn = _acquire_write()
+    _report_pool("write", pool)
     broken = False
+    caller = metrics.caller_name()
+    started = time.perf_counter()
     try:
         with conn.cursor() as cur:
             cur.execute(sql, params)
             affected = cur.rowcount
         conn.commit()
+        metrics.observe_query("write", sql, time.perf_counter() - started, affected, caller)
         return affected
     except (psycopg2.OperationalError, psycopg2.InterfaceError):
         broken = True
@@ -195,6 +209,7 @@ def run_write(sql: str, params=None) -> int:
         raise
     finally:
         pool.putconn(conn, close=broken)
+        _report_pool("write", pool)
 
 
 # How long to wait for a free connection before giving up. psycopg2's pool
@@ -229,11 +244,15 @@ def run_query(sql: str, params=None, use_cache: bool = True) -> list[dict]:
 
     pool = _get_pool()
     conn = _acquire()
+    _report_pool("read", pool)
     broken = False
+    caller = metrics.caller_name()
+    started = time.perf_counter()
     try:
         with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
             cur.execute(sql, params)
             rows = cur.fetchall()
+        metrics.observe_query("read", sql, time.perf_counter() - started, len(rows), caller)
         return [dict(r) for r in rows]
     except (psycopg2.OperationalError, psycopg2.InterfaceError):
         # The server went away (restart, failover, idle kill). Reusing this
@@ -251,6 +270,7 @@ def run_query(sql: str, params=None, use_cache: bool = True) -> list[dict]:
             except psycopg2.Error:
                 broken = True
         pool.putconn(conn, close=broken)
+        _report_pool("read", pool)
 
 
 def stream_query(sql: str, params=None, itersize: int = 2000):
@@ -266,7 +286,11 @@ def stream_query(sql: str, params=None, itersize: int = 2000):
 
     pool = _get_pool()
     conn = _acquire()
+    _report_pool("read", pool)
     broken = False
+    caller = metrics.caller_name()
+    started = time.perf_counter()
+    n = 0
     try:
         # A named cursor is implicitly WITH HOLD-less: it lives inside this
         # transaction, so the connection must not be returned until it is done.
@@ -275,7 +299,9 @@ def stream_query(sql: str, params=None, itersize: int = 2000):
             cur.itersize = itersize
             cur.execute(sql, params)
             for row in cur:
+                n += 1
                 yield dict(row)
+        metrics.observe_query("read", sql, time.perf_counter() - started, n, caller)
     except (psycopg2.OperationalError, psycopg2.InterfaceError):
         broken = True
         raise
@@ -289,3 +315,37 @@ def stream_query(sql: str, params=None, itersize: int = 2000):
             except psycopg2.Error:
                 broken = True
         pool.putconn(conn, close=broken)
+        _report_pool("read", pool)
+
+
+def run_write_tx(fn):
+    """Run ``fn(cursor)`` on the write pool inside ONE transaction and return
+    its result. Commits when ``fn`` returns, rolls back if it raises. For
+    multi-statement writes that must land together (e.g. an upload that
+    closes old rows and inserts new ones with ``execute_values``). Same
+    conventions as :func:`run_write`: `qcm` schema only, bound parameters."""
+    pool = _get_write_pool()
+    conn = _acquire_write()
+    _report_pool("write", pool)
+    broken = False
+    try:
+        with conn.cursor() as cur:
+            result = fn(cur)
+        conn.commit()
+        return result
+    except (psycopg2.OperationalError, psycopg2.InterfaceError):
+        broken = True
+        try:
+            conn.rollback()
+        except psycopg2.Error:
+            pass
+        raise
+    except BaseException:
+        try:
+            conn.rollback()
+        except psycopg2.Error:
+            broken = True
+        raise
+    finally:
+        pool.putconn(conn, close=broken)
+        _report_pool("write", pool)

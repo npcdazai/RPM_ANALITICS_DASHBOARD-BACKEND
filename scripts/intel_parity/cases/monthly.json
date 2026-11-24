@@ -1,0 +1,2 @@
+{"defaults": false, "cases": [{}, {"month": "2026-10"}, {"month": "2026-10", "mode": "full"}, {"month": "2026-11"}, {"month": "2026-09", "channel": "cready"},
+ {"month": "2026-11", "lf": "FINTREE FINANCE PRIVATE LIMITED"}, {"month": "2026-10", "follow": "30", "view": "family", "dim": "campaign_family", "dim_label": "Campaign family"}, {"month": "2026-08"}]}

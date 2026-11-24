@@ -3,3 +3,5 @@
 -r requirements.txt
 
 pytest>=8.0,<9
+# FastAPI TestClient (route tests).
+httpx>=0.27,<1

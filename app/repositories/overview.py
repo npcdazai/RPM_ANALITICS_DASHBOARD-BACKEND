@@ -6,6 +6,12 @@ dates or calls platform_cte / pf_users — those stay in services/overview.py
 so the SQL side has no datetime / domain dependencies.
 """
 from app.core.database import run_query
+from app.repositories import rollups
+
+
+def _rollup_or_live(rows, sql: str):
+    """Rollup rows when the rollup is ready, else the original live query."""
+    return rows if rows is not None else run_query(sql)
 
 
 def fetch_kpis(cte: str, pf_ph: str, pf_uid: str, pf_lid: str) -> dict:
@@ -303,16 +309,16 @@ _SQL_MONTHLY_DISB = """
 
 
 def fetch_monthly_signups() -> list[dict]:
-    return run_query(_SQL_MONTHLY_SIGNUPS)
+    return _rollup_or_live(rollups.monthly_count("signups"), _SQL_MONTHLY_SIGNUPS)
 
 
 def fetch_monthly_kyc() -> list[dict]:
-    return run_query(_SQL_MONTHLY_KYC)
+    return _rollup_or_live(rollups.monthly_count("kyc_profiles", "kyc_cnt"), _SQL_MONTHLY_KYC)
 
 
 def fetch_monthly_fees() -> list[dict]:
-    return run_query(_SQL_MONTHLY_FEES)
+    return _rollup_or_live(rollups.overview_monthly_fees(), _SQL_MONTHLY_FEES)
 
 
 def fetch_monthly_disb() -> list[dict]:
-    return run_query(_SQL_MONTHLY_DISB)
+    return _rollup_or_live(rollups.disb_monthly(("cnt", "total", "net")), _SQL_MONTHLY_DISB)

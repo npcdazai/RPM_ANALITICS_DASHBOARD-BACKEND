@@ -250,6 +250,51 @@ def is_disabled(username: str) -> bool:
     return bool(rows and rows[0]["is_disabled"])
 
 
+# ── Per-request auth state (one round trip) ──────────────────────────────────
+# Replaces four separate lookups on the token-validation path:
+#   is_disabled + fetch_token_version (this module) and
+#   fetch_permissions_for_username + fetch_group_for_username (groups repo).
+# Same predicates (case-insensitive username, LEFT JOINs so a user with no
+# group still resolves), same answers. Never returns password_hash.
+_SQL_AUTH_STATE = """
+    SELECT (u.disabled_at IS NOT NULL)          AS disabled,
+           COALESCE(u.token_version, 1)         AS token_version,
+           g.name                               AS group_name,
+           COALESCE(
+               array_agg(gp.permission_key ORDER BY gp.permission_key)
+                   FILTER (WHERE gp.permission_key IS NOT NULL),
+               ARRAY[]::text[]
+           )                                    AS permissions
+    FROM qcm.app_users u
+    LEFT JOIN qcm.groups g             ON g.id = u.group_id
+    LEFT JOIN qcm.group_permissions gp ON gp.group_id = u.group_id
+    WHERE lower(u.username) = lower(%(username)s)
+    GROUP BY u.id, u.disabled_at, u.token_version, g.name
+    LIMIT 1
+"""
+
+
+def fetch_auth_state(username: str) -> Optional[dict]:
+    """Return {disabled, token_version, group_name, permissions} for a DB user,
+    or None when the username is not in qcm.app_users (env-fallback user).
+
+    Raises psycopg2.errors.UndefinedTable when the qcm tables are missing so
+    the caller can fall back to the legacy per-table lookups, which each have
+    their own pre-migration behavior."""
+    if not username:
+        return None
+    rows = run_query(_SQL_AUTH_STATE, {"username": username})
+    if not rows:
+        return None
+    r = rows[0]
+    return {
+        "disabled": bool(r["disabled"]),
+        "token_version": int(r["token_version"]),
+        "group_name": r["group_name"],
+        "permissions": list(r["permissions"] or []),
+    }
+
+
 # ── one-shot boot warning ────────────────────────────────────────────────────
 _warned_missing = False
 

@@ -31,9 +31,9 @@ from app.core.config import (
     JWT_ALGORITHM,
     JWT_EXPIRE_HOURS,
 )
+from app.core import auth_cache
 from app.core.roles import Role, UserPrincipal
 from app.repositories import app_users as users_repo
-from app.repositories import groups as groups_repo
 
 _ITERATIONS = 240_000
 
@@ -78,14 +78,17 @@ def _principal_with_group(username: str, role: Role) -> UserPrincipal:
     attaching Track 3 state. On missing tables (pre-migration-003) the
     permissions set is empty and `group_name` is None — the user is
     authenticated but sees an empty sidebar until the migration runs.
+
+    Login reads fresh from the database (no cache), which also replaces any
+    cached entry on the next token validation.
     """
-    perms = frozenset(groups_repo.fetch_permissions_for_username(username))
-    group = groups_repo.fetch_group_for_username(username)
+    auth_cache.invalidate_user(username)
+    state = auth_cache.get_auth_state(username, use_cache=False)
     return UserPrincipal(
         username=username,
         role=role,
-        permissions=perms,
-        group_name=group["name"] if group else None,
+        permissions=frozenset(state["permissions"]),
+        group_name=state["group_name"],
     )
 
 
@@ -183,10 +186,18 @@ def authenticate_token(token: str | None) -> UserPrincipal | None:
     immediately — users don't need to re-login to see a new page appear
     in their sidebar.
 
-    A user disabled by a superadmin is rejected here on the next request:
-    their existing JWT stops working the moment `disabled_at` is set, not
-    one JWT-TTL window later. Env-fallback users (not in qcm.app_users)
-    are never seen as disabled.
+    A user disabled by a superadmin is rejected on their next request. The
+    disabled flag, token_version, group and permissions come from
+    `auth_cache.get_auth_state` — one DB round trip on a miss, none on a hit.
+    The admin endpoints invalidate the cached entry when they change any of
+    those facts, so revocation is immediate in the normal case and bounded by
+    AUTH_CACHE_TTL_SECONDS (default 30 s) in the worst case (see
+    app/core/auth_cache.py). Env-fallback users (not in qcm.app_users) are
+    never seen as disabled.
+
+    Blocking: this function does network I/O. Call it from a threadpool
+    (sync FastAPI dependencies already run there), never directly on the
+    event loop.
     """
     if not token:
         return None
@@ -196,19 +207,38 @@ def authenticate_token(token: str | None) -> UserPrincipal | None:
     sub = payload.get("sub")
     if not sub:
         return None
-    if users_repo.is_disabled(sub):
+    state = auth_cache.get_auth_state(sub)
+    if state["disabled"]:
         return None
     # Force-logout check: if the JWT carries a `tv` claim, it must match
     # the user's current token_version. A superadmin bumping the version
-    # (force_logout) revokes every outstanding JWT instantly.
+    # (force_logout) revokes every outstanding JWT.
     token_tv = payload.get("tv")
-    if token_tv is not None:
-        current_tv = users_repo.fetch_token_version(sub)
-        if current_tv is not None and int(token_tv) != int(current_tv):
-            return None
+    current_tv = state["token_version"]
+    if token_tv is not None and current_tv is not None and int(token_tv) != int(current_tv):
+        return None
     role = Role.parse(payload.get("role"))
-    # Re-fetch group/permissions per request so matrix edits propagate now.
-    # The lookup is a single indexed row read on the already-hot connection
-    # pool — cheap compared to the Postgres round-trip the handler itself
-    # will make.
-    return _principal_with_group(sub, role)
+    return UserPrincipal(
+        username=sub,
+        role=role,
+        permissions=frozenset(state["permissions"]),
+        group_name=state["group_name"],
+    )
+
+
+def token_subject(token: str | None) -> str | None:
+    """`sub` of a token whose signature and expiry are valid, else None.
+
+    Pure CPU (HMAC verify) — no database, no Redis — so it is safe to call on
+    the event loop. Used by the rate limiter to key requests per user. It does
+    NOT check revocation; the route's own auth dependency does that. A revoked
+    user's requests are still counted against their own bucket and then
+    rejected with 401 by `require_auth`.
+    """
+    if not token:
+        return None
+    payload = _decode_access_token(token)
+    if not payload:
+        return None
+    sub = payload.get("sub")
+    return sub if isinstance(sub, str) and sub else None

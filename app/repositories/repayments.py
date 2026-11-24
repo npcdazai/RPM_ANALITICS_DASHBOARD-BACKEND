@@ -5,6 +5,12 @@ MUST pass canonical YYYY-MM-DD strings. Same pattern as fees.py and
 disbursements.py.
 """
 from app.core.database import run_query
+from app.repositories import rollups
+
+
+def _rollup_or_live(rows, sql: str):
+    """Rollup rows when the rollup is ready, else the original live query."""
+    return rows if rows is not None else run_query(sql)
 
 
 _SQL_KPIS = """
@@ -73,11 +79,11 @@ def fetch_kpis() -> dict:
 
 
 def fetch_monthly() -> list[dict]:
-    return run_query(_SQL_MONTHLY)
+    return _rollup_or_live(rollups.repay_monthly(), _SQL_MONTHLY)
 
 
 def fetch_daily_90d() -> list[dict]:
-    return run_query(_SQL_DAILY_90D)
+    return _rollup_or_live(rollups.repay_daily_since(90), _SQL_DAILY_90D)
 
 
 def fetch_payment_methods() -> list[dict]:

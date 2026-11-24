@@ -14,7 +14,9 @@ from fastapi import APIRouter, Query
 
 from app.core.cache import cached_endpoint
 from app.services import executive_overview as svc
-from app.utils.validators import clean_date_range
+from app.utils.validators import (
+    PLATFORMS, check_max_range, clean_choice, clean_date_range, clean_lender,
+)
 
 router = APIRouter()
 
@@ -24,6 +26,9 @@ def _resolve_filters(date_from, date_to, basis):
     today = date.today().isoformat()
     d0 = d0 or today
     d1 = d1 or today
+    if d0 > d1:  # only one side given and it lies after today
+        d0, d1 = d1, d0
+    check_max_range(d0, d1)
     basis = "event" if basis == "event" else "cohort"
     return d0, d1, basis
 
@@ -36,6 +41,13 @@ def get_executive_overview(
     lender: str = Query("all"),
     basis: str = Query("cohort"),
 ):
+    """Validated inputs only reach the cache key and the SQL:
+    channel ∈ {all, web, app}, lender = 'all' or a short token, range ≤ 400
+    days. `heavy=True`: after the first computation users are served the
+    cached copy immediately while one background refresh runs."""
     d0, d1, basis = _resolve_filters(date_from, date_to, basis)
+    channel = clean_choice(channel, PLATFORMS, "channel", "all")
+    lender = clean_lender(lender)
     key = f"executive_overview_{d0}_{d1}_{channel}_{lender}_{basis}"
-    return cached_endpoint(key, lambda: svc.overview(d0, d1, channel, lender, basis))
+    return cached_endpoint(key, lambda: svc.overview(d0, d1, channel, lender, basis),
+                           heavy=True)

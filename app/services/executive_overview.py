@@ -14,6 +14,7 @@ Source of truth (canonical, 2026-11-11):
 from datetime import date
 
 from app.repositories import executive_overview as repo
+from app.repositories import rollups
 from app.services import _intel_rules as R
 
 
@@ -44,15 +45,20 @@ def overview(d0: str, d1: str, channel: str = "all", lender: str = "all",
     window_days = int(rules.get("partner_window_days", 30))
     direct_ch   = tuple(rules.get("direct_channels") or ("unknown",))
 
-    # One journey-grain aggregate + the auxiliary breakdowns.
-    agg          = repo.fetch_overview_agg(d0, d1, channel, lender, basis=basis)
-    partner      = repo.fetch_partner_split(d0, d1, channel, lender, basis=basis,
-                                            window_days=window_days,
-                                            direct_channels=direct_ch)
-    lender_rows  = repo.fetch_lender_split(d0, d1, channel, basis=basis)
-    daily        = repo.fetch_daily_activity(d0, d1, channel, lender)
-    needs        = repo.fetch_needs_attention(channel)
-    channels     = repo.fetch_by_channel(d0, d1, channel, lender)
+    # Every section from ONE journey-frame build (was six). Reads the
+    # precomputed analytics.journey_facts when the rollup worker keeps it
+    # fresh and ANALYTICS_ROLLUPS_ENABLED=1; otherwise joins the live tables.
+    source = "facts" if rollups.journey_facts_ready() else "live"
+    bundle = repo.fetch_overview_bundle(d0, d1, channel, lender, basis=basis,
+                                        window_days=window_days,
+                                        direct_channels=direct_ch,
+                                        source=source)
+    agg          = bundle["agg"]
+    partner      = bundle["partner"]
+    lender_rows  = bundle["lender_rows"]
+    daily        = bundle["daily"]
+    needs        = bundle["needs"]
+    channels     = bundle["channels"]
     freshness    = repo.fetch_data_freshness()
 
     signups      = int(agg["signups"] or 0)
@@ -156,7 +162,7 @@ def overview(d0: str, d1: str, channel: str = "all", lender: str = "all",
 
         # row 4 — Money
         _kpi("QM commission (net of GST)", qm_commission, "inr",
-             f"PF {int(rules['pf_rate']*100)}% − lender client share, ÷ {1+rules['gst']:.2f} GST",
+             f"PF {int(rules['pf_rate']*100)}% − lender client share, ÷ {1+R.gst_rate():.2f} GST",
              group="Money"),
         _kpi("Partner AF share", partner_share, "inr",
              f"{int(float(rules['partner_af_share'])*100)}% of eligible AF · "
@@ -339,6 +345,9 @@ def overview(d0: str, d1: str, channel: str = "all", lender: str = "all",
         "filters": {"d0": d0, "d1": d1, "channel": channel, "lender": lender, "basis": basis},
         "meta": {
             "data_until": freshness["data_until"].isoformat() if freshness.get("data_until") else None,
+            # Additive field: "facts" (precomputed) or "live". Clients that
+            # ignore unknown keys are unaffected.
+            "source": source,
         },
         "kpis": kpis,
         "sections": sections,

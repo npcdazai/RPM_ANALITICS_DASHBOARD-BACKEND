@@ -44,6 +44,10 @@ migration is reverted — write `NNN_revert_…sql` instead. Each file carries a
 | 001 | Create `qcm.app_users` — role-based auth | **Shipped 2026-11-05** (schema present; zero rows — env fallback still serves the one admin user) |
 | 002 | Create `qcm.audit` — forensic trail for login / RBAC / future admin actions | **Pending** — code writes to this table via the write pool; on missing table the audit service degrades to a structured stderr log and the request still succeeds |
 | 003 | Create `qcm.groups` + `qcm.permissions` + `qcm.group_permissions` + `app_users.group_id` — Track 3 permission matrix (6 seed groups × 14 page permissions + default matrix) | **Pending** — code reads this to decide dashboard-page access; on missing tables every authenticated user is treated as "no permissions" and sees an empty sidebar. Run migration 003 before cutover. |
+| 004–010 | See each file's header (004 permission cleanup, 005 token version, 006 Executive Overview permission, 007 `qcm.intel_rules`, 008 dashboard indexes, 009 `analytics` schema, 010 rollup change indexes) | See file headers |
+| 011 | Lending Intelligence page permissions (`dash.<page>`, `dash.leads.pii`, `dash.*.edit`) + default grants | **Written, not applied.** Intel routes return 403 until applied and granted |
+| 012 | Lending Intelligence config tables in `qcm` (day-wise targets, upload log, expenses, collection allocations) | **Written, not applied.** Then run `python -m scripts.import_intel_config --src … --apply` once. From then on `qcm` is authoritative: the portal must stop editing rules or read `qcm` |
+| 013 | `analytics.journey_facts` extended columns, `analytics.loan_book`, `analytics.loan_payments`, `analytics.campaign_touches`, `analytics.campaign_daily`, `analytics.try_date()` | **Written, not applied.** Apply after 009/010, deploy the new worker, then FULL backfill (`python -m app.workers.rollup backfill`) |
 
 ## Backend behavior before vs after each migration
 

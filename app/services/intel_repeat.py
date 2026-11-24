@@ -1,0 +1,128 @@
+"""Repeated customer — Mis_portal_manish/intel/metrics.py:1396-1458 (page_repeat).
+
+"Of the customers who repaid, how many took a loan again?"
+
+Day-wise by repayment date (loan closed). The next loan / next application is
+looked up on ALL journeys of the same user (any channel, any lender), as in
+the portal.
+"""
+from app.core.database import run_query
+from app.services._sql import intel as I
+
+
+def _fetch(f: dict) -> list[dict]:
+    b = I.Binder(I.base_params(f))
+    return run_query(f"""
+        WITH _sel AS (
+            SELECT f.journey_id, f.user_id, f.customer_id, f.loan_number, f.lender, f.disbursed_at,
+                   f.closed_at, f.repay_amount
+            FROM {I.FACTS} f
+            WHERE {I.filters_sql(f, b)} AND f.disbursed AND f.loan_status = 'closed'
+              AND f.closed_at IS NOT NULL AND {I.in_range('f.closed_at')}
+        )
+        SELECT s.*, nl.disbursed_at AS new_loan_at, nl.principal_amount AS new_amount, nl.lender AS new_lender,
+               (nl.journey_id IS NOT NULL OR EXISTS (
+                    SELECT 1 FROM {I.FACTS} a WHERE a.user_id = s.user_id AND a.signup_at > s.closed_at
+               )) AS applied_again
+        FROM _sel s
+        LEFT JOIN LATERAL (
+            SELECT a.journey_id, a.disbursed_at, a.principal_amount, a.lender
+            FROM {I.FACTS} a
+            WHERE a.user_id = s.user_id AND a.disbursed AND a.disbursed_at > s.closed_at
+            ORDER BY a.disbursed_at LIMIT 1
+        ) nl ON TRUE
+        ORDER BY s.closed_at, s.journey_id""", b.params)
+
+
+def _dedup(rows):
+    seen, out = set(), []
+    for x in rows:
+        if x["user_id"] not in seen:
+            seen.add(x["user_id"])
+            out.append(x)
+    return out
+
+
+def _mean(vals):
+    vals = [v for v in vals if v is not None]
+    return sum(vals) / len(vals) if vals else None
+
+
+def page(f: dict) -> dict:
+    sel = _fetch(f)
+    for x in sel:
+        x["repeated"] = x["new_loan_at"] is not None
+        x["days_to_repeat"] = ((x["new_loan_at"] - x["closed_at"]).total_seconds() / 86400
+                               if x["repeated"] else None)
+        x["repaid_day"] = x["closed_at"].date()
+        x["repay_amount"] = float(x["repay_amount"]) if x["repay_amount"] is not None else None
+        x["new_amount"] = float(x["new_amount"]) if x["new_amount"] is not None else None
+
+    days: dict = {}
+    for x in sel:
+        days.setdefault(x["repaid_day"], []).append(x)
+    rows = []
+    for day in sorted(days):
+        g = days[day]
+        cust = _dedup(g)
+        rep = [c for c in cust if c["repeated"]]
+        rows.append({"date": day.strftime("%a %d %b %Y"), "repaid": len(cust), "repeated": len(rep),
+                     "repeat_pct": I.r(len(rep), len(cust)),
+                     "applied_again": sum(1 for c in cust if c["applied_again"]),
+                     "repaid_amount": float(sum(v["repay_amount"] or 0 for v in g)),
+                     "new_amount": float(sum(c["new_amount"] or 0 for c in rep)),
+                     "avg_days": _mean([c["days_to_repeat"] for c in rep]) if rep else None})
+    rows = rows[::-1]
+    cust = _dedup(sel)
+    rep = [c for c in cust if c["repeated"]]
+    T = {"date": "Total", "repaid": len(cust), "repeated": len(rep),
+         "applied_again": sum(1 for c in cust if c["applied_again"]),
+         "repaid_amount": float(sum(v["repay_amount"] or 0 for v in sel)),
+         "new_amount": float(sum(c["new_amount"] or 0 for c in rep))}
+    T["repeat_pct"] = I.r(T["repeated"], T["repaid"])
+    T["avg_days"] = _mean([c["days_to_repeat"] for c in rep]) if rep else None
+
+    by_l = []
+    lenders = sorted({c["lender"] for c in cust if c["lender"] is not None})
+    for Ln in lenders + ["Overall"]:
+        g = cust if Ln == "Overall" else [c for c in cust if c["lender"] == Ln]
+        n_rep = sum(1 for c in g if c["repeated"])
+        same = sum(1 for c in g if c["repeated"] and (
+            c["new_lender"] == (c["lender"] if Ln == "Overall" else Ln)))
+        by_l.append({"name": Ln if Ln == "Overall" else I.lender_name(Ln), "repaid": len(g), "repeated": n_rep,
+                     "repeat_pct": I.r(n_rep, len(g)), "same_lender": same})
+
+    det = sorted(cust, key=lambda c: c["closed_at"], reverse=True)[:300]
+    det_rows = [{"customer_id": c["customer_id"], "loan_number": c["loan_number"], "lender": c["lender"],
+                 "disbursed_at": c["disbursed_at"], "repaid_at": c["closed_at"], "repaid_amount": c["repay_amount"],
+                 "repeated": "Yes" if c["repeated"] else "No", "new_loan_at": c["new_loan_at"],
+                 "new_amount": c["new_amount"], "new_lender": c["new_lender"], "days": c["days_to_repeat"]}
+                for c in det]
+    rc = [I.col("date", "Date (repayment)", "text"), I.col("repaid", "Repaid"), I.col("repeated", "Repeated"),
+          I.col("repeat_pct", "Repeat %", "pct"), I.col("applied_again", "Applied again"),
+          I.col("repaid_amount", "Amount repaid ₹", "inr"), I.col("new_amount", "New loan ₹", "inr"),
+          I.col("avg_days", "Avg days to new loan", "days")]
+    return {
+        "kpis": [
+            I.kpi("Customers repaid", T["repaid"], note="loan closed (fully repaid) in the period"),
+            I.kpi("Took a loan again", T["repeated"], note=f"{T['repeat_pct'] or 0:.1f}% of repaid customers"),
+            I.kpi("Applied again", T["applied_again"], note="new application after repaying (incl. not yet disbursed)"),
+            I.kpi("Avg days to new loan", T["avg_days"], "days"),
+        ],
+        "sections": [
+            I.table("Day-wise: repaid vs repeated (date = repayment date)", rc, rows, total=I.clean([T])[0],
+                    note="Repaid = distinct customers whose loan was closed (fully repaid) that day. Repeated = of "
+                         "those, customers with a NEW loan disbursed after that repayment (any lender, up to now). "
+                         "Recent days can still grow."),
+            I.table("By lender of the repaid loan", [I.col("name", "Lender", "text"), I.col("repaid", "Repaid"),
+                                                     I.col("repeated", "Repeated"), I.col("repeat_pct", "Repeat %", "pct"),
+                                                     I.col("same_lender", "…with the same lender")], by_l),
+            I.table("Repaid customers (latest 300)",
+                    [I.col("customer_id", "Customer", "text"), I.col("loan_number", "Loan", "text"),
+                     I.col("lender", "Lender", "text"), I.col("disbursed_at", "Disbursed", "text"),
+                     I.col("repaid_at", "Repaid", "text"), I.col("repaid_amount", "Repaid ₹", "inr"),
+                     I.col("repeated", "Repeated", "text"), I.col("new_loan_at", "New loan", "text"),
+                     I.col("new_amount", "New loan ₹", "inr"), I.col("new_lender", "New lender", "text"),
+                     I.col("days", "Days", "days")], det_rows),
+        ],
+    }

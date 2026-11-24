@@ -1,0 +1,2 @@
+{"defaults": false, "cases": [{}, {"horizon": "15"}, {"horizon": "30", "supply_adj": "20", "price_adj": "-10"}, {"horizon": "7", "supply_adj": "-40"},
+ {"channel": "cready"}, {"lf": "FINTREE FINANCE PRIVATE LIMITED", "horizon": "15"}, {"view": "family", "dim": "campaign_family", "dim_label": "Campaign family"}]}

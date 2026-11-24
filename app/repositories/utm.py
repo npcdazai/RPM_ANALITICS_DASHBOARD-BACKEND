@@ -1,5 +1,6 @@
 """UTM — SQL only. See docs/architecture/three-layer-refactor.md §5."""
 from app.core.database import run_query
+from app.repositories import rollups
 
 
 _SQL_SOURCES = """
@@ -65,7 +66,8 @@ def fetch_campaigns() -> list[dict]:
 
 
 def fetch_monthly_source() -> list[dict]:
-    return run_query(_SQL_MONTHLY_SOURCE)
+    rows = rollups.utm_monthly_source()
+    return rows if rows is not None else run_query(_SQL_MONTHLY_SOURCE)
 
 
 def fetch_source_funnel() -> list[dict]:

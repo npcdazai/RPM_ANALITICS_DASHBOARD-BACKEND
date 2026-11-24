@@ -33,6 +33,8 @@ _SQL_LIST = """
            OR lower(actor_username) = lower(%(actor)s))
       AND (%(outcome)s IS NULL OR outcome = %(outcome)s)
       AND (%(since)s IS NULL OR ts >= %(since)s)
+      AND (%(before_ts)s::timestamptz IS NULL
+           OR (ts, id) < (%(before_ts)s::timestamptz, %(before_id)s::bigint))
     ORDER BY ts DESC, id DESC
     LIMIT %(limit)s
     OFFSET %(offset)s
@@ -47,17 +49,29 @@ def list_recent(
     actor: Optional[str] = None,
     outcome: Optional[str] = None,
     since: Optional[str] = None,
+    before_ts: Optional[str] = None,
+    before_id: Optional[int] = None,
 ) -> list[dict[str, Any]]:
+    """Newest first. Two pagination styles:
+
+    * keyset (preferred): pass `before_ts` + `before_id` from the last row of
+      the previous page. Cost stays flat however deep the user pages.
+    * offset (kept for backward compatibility): `offset` rows are skipped,
+      which costs O(offset).
+    """
+    keyset = before_ts is not None and before_id is not None
     try:
         return run_query(
             _SQL_LIST,
             {
                 "limit": max(1, min(int(limit), 500)),
-                "offset": max(0, int(offset)),
+                "offset": 0 if keyset else max(0, int(offset)),
                 "action_prefix": action_prefix,
                 "actor": actor,
                 "outcome": outcome,
                 "since": since,
+                "before_ts": before_ts if keyset else None,
+                "before_id": int(before_id) if keyset else None,
             },
         )
     except psycopg2.errors.UndefinedTable:

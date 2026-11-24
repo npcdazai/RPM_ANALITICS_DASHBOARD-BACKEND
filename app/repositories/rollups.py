@@ -1,0 +1,285 @@
+"""Read side of the incremental KPI rollups (`analytics.*`).
+
+The rollup worker (app/workers/rollup.py) keeps three tables current:
+    analytics.daily_metrics      one row per (metric, IST day, dimension)
+    analytics.journey_facts      one row per journey (Executive Overview frame)
+    analytics.rollup_watermarks  per-source progress, freshness and errors
+
+This module answers dashboard queries from them **only when it is safe**:
+  * the feature flag ANALYTICS_ROLLUPS_ENABLED=1 is set, and
+  * every source the query depends on has been backfilled, and its last
+    successful incremental run is younger than ANALYTICS_MAX_LAG_SECONDS
+    (default 300 s).
+
+Otherwise every function returns None and the caller runs its original live
+SQL. A missing `analytics` schema (migration 009 not applied) is treated as
+"not ready" — the dashboard never fails because rollups are absent.
+
+Output contract
+    Each `*_rows()` function returns rows with the same column names, the same
+    Python types (int for counts, Decimal for sums, str months, date days) and
+    the same ordering as the live query it replaces. tests/db/test_rollup_parity.py
+    proves this on fixture data.
+
+Day semantics
+    `day` is the Asia/Kolkata calendar date — identical to `col::date` and
+    `TO_CHAR(col, 'YYYY-MM')` under the app's session timezone.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import threading
+import time
+
+import psycopg2
+
+from app.core.database import run_query
+
+logger = logging.getLogger("rpm.rollups")
+
+MAX_LAG_SECONDS = int(os.getenv("ANALYTICS_MAX_LAG_SECONDS", "300"))
+_STATE_TTL_SECONDS = 15.0
+
+
+def enabled() -> bool:
+    # Read at call time so tests and ops can flip it without a re-import.
+    return os.getenv("ANALYTICS_ROLLUPS_ENABLED", "0") == "1"
+
+
+_state_lock = threading.Lock()
+_state: dict = {"at": 0.0, "fresh": set()}
+_warned_missing = False
+
+
+def _fresh_sources() -> set[str]:
+    """Sources that are backfilled and recently refreshed. Cached for 15 s per
+    process so readiness checks cost at most one tiny query per 15 s."""
+    global _warned_missing
+    now = time.monotonic()
+    with _state_lock:
+        if now - _state["at"] < _STATE_TTL_SECONDS:
+            return _state["fresh"]
+    try:
+        rows = run_query(
+            """
+            SELECT source
+            FROM analytics.rollup_watermarks
+            WHERE backfilled_at IS NOT NULL
+              AND last_success_at IS NOT NULL
+              AND last_success_at >= now() - make_interval(secs => %(lag)s)
+            """,
+            {"lag": MAX_LAG_SECONDS},
+        )
+        fresh = {r["source"] for r in rows}
+    except psycopg2.errors.UndefinedTable:
+        if not _warned_missing:
+            _warned_missing = True
+            logger.warning("analytics.rollup_watermarks missing — rollups disabled "
+                           "until migration 009 is applied and backfilled.")
+        fresh = set()
+    except psycopg2.Error as e:
+        logger.warning("rollup readiness check failed (%s) — serving live", e)
+        fresh = set()
+    with _state_lock:
+        _state["at"] = now
+        _state["fresh"] = fresh
+    return fresh
+
+
+def ready(*sources: str) -> bool:
+    if not enabled():
+        return False
+    fresh = _fresh_sources()
+    return all(s in fresh for s in sources)
+
+
+def reset_state() -> None:
+    """Forget the cached readiness (tests, or after a manual backfill)."""
+    with _state_lock:
+        _state["at"] = 0.0
+        _state["fresh"] = set()
+
+
+def journey_facts_ready() -> bool:
+    return ready("journey_facts")
+
+
+# Which source table feeds each metric (watermark key = source table name).
+METRIC_SOURCE = {
+    "signups": "core_users",
+    "kyc_profiles": "kyc_profiles",
+    "af_paid": "billing_assessment_fees",
+    "af_confirmed_created": "billing_assessment_fees",
+    "loans_created": "lending_loans",
+    "disbursed": "lending_loan_disbursements",
+    "repayments": "billing_payments",
+    "workflows": "journey_workflows",
+    "bre": "lending_loan_bre_evaluations",
+    "credit": "kyc_credit_scores",
+    "utm_source": "journey_workflow_utm",
+}
+
+
+def _q(metric: str, sql: str, params: dict | None = None):
+    if not ready(METRIC_SOURCE[metric]):
+        return None
+    p = {"m": metric}
+    if params:
+        p.update(params)
+    try:
+        return run_query(sql, p)
+    except psycopg2.Error as e:
+        logger.warning("rollup read failed for %s (%s) — serving live", metric, e)
+        return None
+
+
+_MONTH = "to_char(day, 'YYYY-MM')"
+
+
+# ── Generic shapes ───────────────────────────────────────────────────────────
+
+def monthly_count(metric: str, cnt_alias: str = "cnt"):
+    """`SELECT TO_CHAR(col,'YYYY-MM') AS month, COUNT(*) AS <alias> … GROUP BY 1 ORDER BY 1`"""
+    return _q(metric, f"""
+        SELECT {_MONTH} AS month, SUM(cnt)::bigint AS {cnt_alias}
+        FROM analytics.daily_metrics WHERE metric = %(m)s
+        GROUP BY 1 ORDER BY 1""")
+
+
+def months_list(metric: str):
+    """`SELECT DISTINCT TO_CHAR(col,'YYYY-MM') AS month … ORDER BY 1`"""
+    return _q(metric, f"""
+        SELECT DISTINCT {_MONTH} AS month
+        FROM analytics.daily_metrics WHERE metric = %(m)s
+        ORDER BY 1""")
+
+
+def daily_count_since(metric: str, days: int):
+    """`SELECT col::date AS day, COUNT(*) AS cnt … WHERE col >= CURRENT_DATE - <days> …`"""
+    return _q(metric, """
+        SELECT day AS day, SUM(cnt)::bigint AS cnt
+        FROM analytics.daily_metrics
+        WHERE metric = %(m)s AND day >= CURRENT_DATE - %(n)s
+        GROUP BY 1 ORDER BY 1""", {"n": int(days)})
+
+
+# ── Specific shapes (one per replaced live query) ────────────────────────────
+
+def overview_monthly_fees():
+    return _q("af_paid", f"""
+        SELECT {_MONTH} AS month, SUM(cnt)::bigint AS fees_cnt,
+               COALESCE(SUM(amount), 0) AS fees_total
+        FROM analytics.daily_metrics WHERE metric = %(m)s
+        GROUP BY 1 ORDER BY 1""")
+
+
+def fees_monthly():
+    return _q("af_paid", f"""
+        SELECT {_MONTH} AS month, SUM(cnt)::bigint AS cnt, SUM(amount) AS total
+        FROM analytics.daily_metrics WHERE metric = %(m)s
+        GROUP BY 1 ORDER BY 1""")
+
+
+def fees_daily(with_avg: bool, aliases=("day", "cnt", "total", "avg_amount"), desc=False):
+    d, c, t, a = aliases
+    avg = (f", ROUND(SUM(amount) / NULLIF(SUM(amount_n), 0), 2) AS {a}"
+           if with_avg else "")
+    return _q("af_paid", f"""
+        SELECT day AS {d}, SUM(cnt)::bigint AS {c}, SUM(amount) AS {t}{avg}
+        FROM analytics.daily_metrics WHERE metric = %(m)s
+        GROUP BY 1 ORDER BY 1 {'DESC' if desc else ''}""")
+
+
+def fees_agg():
+    return _q("af_paid", """
+        SELECT COALESCE(SUM(cnt), 0)::bigint AS cnt, COALESCE(SUM(amount), 0) AS total
+        FROM analytics.daily_metrics WHERE metric = %(m)s""")
+
+
+def disb_monthly(aliases=("cnt", "gross", "net")):
+    c, g, n = aliases
+    return _q("disbursed", f"""
+        SELECT {_MONTH} AS month, SUM(cnt)::bigint AS {c},
+               SUM(amount) AS {g}, SUM(amount2) AS {n}
+        FROM analytics.daily_metrics WHERE metric = %(m)s
+        GROUP BY 1 ORDER BY 1""")
+
+
+def disb_daily():
+    return _q("disbursed", """
+        SELECT day AS day, SUM(cnt)::bigint AS cnt, SUM(amount) AS total
+        FROM analytics.daily_metrics WHERE metric = %(m)s
+        GROUP BY 1 ORDER BY 1""")
+
+
+def disb_kpi_agg():
+    return _q("disbursed", """
+        SELECT COALESCE(SUM(cnt), 0)::bigint AS cnt,
+               COALESCE(SUM(amount), 0) AS gross,
+               COALESCE(SUM(amount2), 0) AS net
+        FROM analytics.daily_metrics WHERE metric = %(m)s""")
+
+
+def repay_monthly():
+    return _q("repayments", f"""
+        SELECT {_MONTH} AS month, SUM(cnt)::bigint AS cnt, SUM(amount) AS total
+        FROM analytics.daily_metrics WHERE metric = %(m)s
+        GROUP BY 1 ORDER BY 1""")
+
+
+def repay_daily_since(days: int):
+    return _q("repayments", """
+        SELECT day AS day, SUM(cnt)::bigint AS cnt, SUM(amount) AS total
+        FROM analytics.daily_metrics
+        WHERE metric = %(m)s AND day >= CURRENT_DATE - %(n)s
+        GROUP BY 1 ORDER BY 1""", {"n": int(days)})
+
+
+def workflows_monthly(date_from=None, date_to=None):
+    rng = ""
+    params = {}
+    if date_from and date_to:
+        rng = "AND day >= %(df)s::date AND day <= %(dt)s::date"
+        params = {"df": date_from, "dt": date_to}
+    return _q("workflows", f"""
+        SELECT {_MONTH} AS month, SUM(cnt)::bigint AS total, SUM(cnt_a)::bigint AS rejected
+        FROM analytics.daily_metrics WHERE metric = %(m)s {rng}
+        GROUP BY 1 ORDER BY 1""", params)
+
+
+def bre_monthly_trend():
+    return _q("bre", f"""
+        SELECT {_MONTH} AS month, SUM(cnt)::bigint AS total,
+               SUM(cnt_a)::bigint AS approved, SUM(cnt_b)::bigint AS rejected
+        FROM analytics.daily_metrics WHERE metric = %(m)s
+        GROUP BY 1 ORDER BY 1""")
+
+
+def bre_processing_trend(alias: str):
+    return _q("bre", f"""
+        SELECT {_MONTH} AS month, SUM(amount) / SUM(amount_n) AS {alias}
+        FROM analytics.daily_metrics WHERE metric = %(m)s
+        GROUP BY 1 HAVING SUM(amount_n) > 0 ORDER BY 1""")
+
+
+def credit_monthly_trend():
+    return _q("credit", f"""
+        SELECT {_MONTH} AS month, SUM(cnt)::bigint AS cnt,
+               SUM(amount) / SUM(cnt) AS avg_score
+        FROM analytics.daily_metrics WHERE metric = %(m)s
+        GROUP BY 1 ORDER BY 1""")
+
+
+def credit_monthly_quality():
+    return _q("credit", f"""
+        SELECT {_MONTH} AS month, SUM(cnt_a)::bigint AS good, SUM(cnt_b)::bigint AS below
+        FROM analytics.daily_metrics WHERE metric = %(m)s
+        GROUP BY 1 ORDER BY 1""")
+
+
+def utm_monthly_source():
+    return _q("utm_source", f"""
+        SELECT {_MONTH} AS month, dim1 AS source, SUM(cnt)::bigint AS cnt
+        FROM analytics.daily_metrics WHERE metric = %(m)s
+        GROUP BY 1, 2 ORDER BY 1, 2""")

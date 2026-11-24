@@ -1,0 +1,3 @@
+{"defaults": false, "cases": [{}, {"day": "2026-10-15"}, {"day": "2026-10-15", "cmp": "wow"}, {"day": "2026-10-31", "cmp": "mom", "hist": "30"},
+ {"day": "2026-11-03", "cmp": "best", "best_by": "af_paid"}, {"day": "2026-11-03", "cmp": "best"}, {"day": "2026-11-10", "cmp": "best", "best_by": "signups", "follow": "30"},
+ {"day": "2026-10-15", "channel": "cready"}, {"day": "2026-10-15", "lf": "FINTREE FINANCE PRIVATE LIMITED"}, {"day": "2026-09-20", "hist": "7", "view": "family", "dim": "campaign_family", "dim_label": "Campaign family"}, {"day": "2026-08-26"}]}

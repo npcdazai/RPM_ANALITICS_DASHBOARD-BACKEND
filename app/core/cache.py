@@ -51,6 +51,7 @@ from decimal import Decimal
 
 import redis
 
+from app.core import metrics
 from app.core.config import (
     REDIS_URL,
     CACHE_WATERMARK_POLL_SECONDS,
@@ -66,12 +67,23 @@ _K_SIGNAL = f"{_PREFIX}:meta:signal"   # last WAL position seen by any worker
 _K_DIRTY = f"{_PREFIX}:meta:dirty"     # data changed since the last generation bump
 _K_GEN = f"{_PREFIX}:meta:gen"         # shared generation counter
 _K_BUMP = f"{_PREFIX}:meta:bumplock"   # held for CACHE_MIN_REFRESH_SECONDS after a bump
+_K_LEADER = f"{_PREFIX}:meta:poller_leader"  # the one worker that polls the DB watermark
+_K_FAMILY_GEN = f"{_PREFIX}:meta:family_gen"  # hash: metric family -> generation (rollup worker)
 
-# Lock lifetimes, longer than the work they guard. Heavy work is bounded by the
-# DB statement_timeout (180 s).
-_LIVE_LOCK_TTL = 60
+# Lock lifetimes, longer than the work they guard. Every computation is bounded
+# by the DB statement_timeout (180 s, app/core/database.py), so a lock that
+# outlives it can never expire while its holder is still legitimately working.
+# (Was 60 s for live entries: a 60-180 s query let every queued waiter start its
+# own copy of the same query — a thundering herd on the slowest endpoints.)
+_LIVE_LOCK_TTL = 200
 _HEAVY_LOCK_TTL = 240
 _WAIT_POLL_SECONDS = 0.1
+# How long past the lock lifetime a waiter keeps waiting before it serves the
+# stale entry (or, with nothing to serve, computes itself).
+_WAIT_GRACE_SECONDS = 10
+# Leadership lease for the watermark poller. Renewed on every poll.
+_LEADER_TTL = max(10, CACHE_WATERMARK_POLL_SECONDS * 4)
+_LEADER_TOKEN = uuid.uuid4().hex
 
 # ── Redis connection (graceful: missing Redis => serve live) ─────────────────
 _client: "redis.Redis | None" = None
@@ -87,7 +99,8 @@ def _connect(quiet: bool = False) -> None:
         )
         client.ping()
         _client, _redis_ok = client, True
-        logger.info("Cache: connected to Redis at %s", REDIS_URL)
+        # REDIS_URL can carry a password; never log it.
+        logger.info("Cache: connected to Redis")
     except Exception as e:  # noqa: BLE001 — any failure means "no Redis"
         _client, _redis_ok = None, False
         if not quiet:
@@ -151,18 +164,87 @@ def _advance_generation(signal: str) -> str:
     return f"local-{_local['gen']}"
 
 
+def _is_poll_leader() -> bool:
+    """True if this process holds the watermark-poller lease.
+
+    Only the leader reads the DB watermark; every other worker reads the shared
+    generation from Redis. That turns N workers x 1 DB query per poll into 1 DB
+    query per poll cluster-wide. If the leader dies, its lease expires after
+    _LEADER_TTL and another worker takes over on its next poll.
+    """
+    try:
+        if _client.set(_K_LEADER, _LEADER_TOKEN, nx=True, ex=_LEADER_TTL):
+            return True
+        if _client.get(_K_LEADER) == _LEADER_TOKEN:
+            _client.expire(_K_LEADER, _LEADER_TTL)
+            return True
+        return False
+    except redis.RedisError:
+        return True  # cannot coordinate: behave like the pre-leader code
+
+
+_family_gens: dict[str, str] = {}
+_family_lock = threading.Lock()
+
+
+def _refresh_family_generations() -> None:
+    """Read the per-family generations the rollup worker bumps (see
+    bump_family). One HGETALL per poll per worker — no DB involved."""
+    global _family_gens
+    if not _redis_ok:
+        return
+    try:
+        raw = _client.hgetall(_K_FAMILY_GEN) or {}
+    except redis.RedisError:
+        return
+    with _family_lock:
+        _family_gens = dict(raw)
+
+
+def family_generations() -> dict[str, str]:
+    with _family_lock:
+        return dict(_family_gens)
+
+
+def bump_family(*families: str) -> None:
+    """Advance the generation of one or more metric families (e.g. "fees").
+    Called by the rollup worker after it rewrote rows for those families, so
+    SSE clients can refetch only the affected queries. Best-effort."""
+    if not families:
+        return
+    client = _client
+    if client is None:
+        return
+    try:
+        pipe = client.pipeline(transaction=False)
+        for f in families:
+            pipe.hincrby(_K_FAMILY_GEN, f, 1)
+        pipe.execute()
+    except redis.RedisError as e:
+        logger.warning("Cache: family bump failed (%s)", e)
+
+
 def _refresh_generation() -> None:
     global _gen
-    try:
-        signal = _read_watermark()
-    except Exception as e:  # noqa: BLE001 — a DB blip must not kill the poller
-        logger.debug("Cache: watermark read failed (%s)", e)
-        return
-    new_gen = _advance_generation(signal)
+    if _redis_ok and not _is_poll_leader():
+        # Follower: the leader keeps the shared generation current.
+        try:
+            new_gen = _client.get(_K_GEN) or "0"
+        except redis.RedisError as e:
+            logger.debug("Cache: generation read failed (%s)", e)
+            return
+    else:
+        try:
+            signal = _read_watermark()
+        except Exception as e:  # noqa: BLE001 — a DB blip must not kill the poller
+            logger.debug("Cache: watermark read failed (%s)", e)
+            return
+        new_gen = _advance_generation(signal)
     with _gen_lock:
         if new_gen != _gen:
             logger.debug("Cache: generation %s -> %s", _gen, new_gen)
             _gen = new_gen
+    _refresh_family_generations()
 
 
 def current_generation() -> str:
@@ -258,12 +340,20 @@ def _release(lock_key: str, token: str) -> None:
 
 
 def _compute_singleflight(value_key: str, lock_key: str, fn, heavy: bool):
-    """One computer per key across every worker; everyone else waits for it."""
+    """One computer per key across every worker; everyone else waits for it.
+
+    Waiters re-try the lock on every poll, so if the holder dies its lock
+    expires and exactly one waiter takes over. A waiter never starts a second
+    computation while the lock is held: past the deadline it serves the stale
+    entry if one exists, and only computes itself when there is nothing at
+    all to serve.
+    """
     ttl = _HEAVY_LOCK_TTL if heavy else _LIVE_LOCK_TTL
-    deadline = time.time() + ttl
+    deadline = time.time() + ttl + _WAIT_GRACE_SECONDS
     while True:
         token = _acquire(lock_key, ttl)
         if token:
+            metrics.CACHE_REQUESTS.labels("miss").inc()
             try:
                 return _compute_and_store(value_key, fn)
             finally:
@@ -271,9 +361,13 @@ def _compute_singleflight(value_key: str, lock_key: str, fn, heavy: bool):
         time.sleep(_WAIT_POLL_SECONDS)
         entry = _read(value_key)
         if entry and _is_fresh(entry, heavy):
+            metrics.CACHE_REQUESTS.labels("wait").inc()
             return entry["d"]
         if time.time() >= deadline:
-            # The holder is stuck past its lock lifetime — don't fail the request.
+            if entry:
+                metrics.CACHE_REQUESTS.labels("stale").inc()
+                return entry["d"]
+            metrics.CACHE_REQUESTS.labels("miss").inc()
             return _compute_and_store(value_key, fn)
 
 
@@ -317,19 +411,23 @@ def cached(key: str, fn, *, heavy: bool = False):
     most once per CACHE_HEAVY_TTL, and only when the DB changed.
     """
     if not _redis_ok:
+        metrics.CACHE_REQUESTS.labels("bypass").inc()
         return fn()
     value_key = f"{_PREFIX}:v:{key}"
     lock_key = f"{_PREFIX}:lock:{key}"
     try:
         entry = _read(value_key)
         if entry and _is_fresh(entry, heavy):
+            metrics.CACHE_REQUESTS.labels("hit").inc()
             return entry["d"]
         if entry and heavy:
+            metrics.CACHE_REQUESTS.labels("stale").inc()
             _refresh_in_background(value_key, lock_key, fn)
             return entry["d"]
         return _compute_singleflight(value_key, lock_key, fn, heavy)
     except redis.RedisError as e:
         logger.warning("Cache unavailable (%s) — serving live", e)
+        metrics.CACHE_REQUESTS.labels("bypass").inc()
         return fn()
 
 

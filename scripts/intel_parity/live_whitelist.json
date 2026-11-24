@@ -1,0 +1,3 @@
+{
+  "_comment": "page -> list of substrings of compare() diff lines that are known, documented definition differences (see docs/intel/DEFINITIONS.md). Add an entry only with a reason in that document."
+}

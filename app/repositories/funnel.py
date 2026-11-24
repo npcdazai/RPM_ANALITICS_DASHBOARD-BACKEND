@@ -12,6 +12,12 @@ list — kept out of this module so the business ordering lives next to the
 derivation logic in services/funnel.py.
 """
 from app.core.database import run_query
+from app.repositories import rollups
+
+
+def _rollup_or_live(rows, sql: str):
+    """Rollup rows when the rollup is ready, else the original live query."""
+    return rows if rows is not None else run_query(sql)
 
 
 # ── /stages (cohort mode) ─────────────────────────────────────────────────────
@@ -273,20 +279,20 @@ _SQL_MONTHLY_LOANS = """
 
 
 def fetch_months() -> list[dict]:
-    return run_query(_SQL_MONTHS)
+    return _rollup_or_live(rollups.months_list("signups"), _SQL_MONTHS)
 
 
 def fetch_monthly_signups() -> list[dict]:
-    return run_query(_SQL_MONTHLY_SIGNUPS)
+    return _rollup_or_live(rollups.monthly_count("signups"), _SQL_MONTHLY_SIGNUPS)
 
 
 def fetch_monthly_kyc() -> list[dict]:
-    return run_query(_SQL_MONTHLY_KYC)
+    return _rollup_or_live(rollups.monthly_count("kyc_profiles"), _SQL_MONTHLY_KYC)
 
 
 def fetch_monthly_fees() -> list[dict]:
-    return run_query(_SQL_MONTHLY_FEES)
+    return _rollup_or_live(rollups.monthly_count("af_confirmed_created"), _SQL_MONTHLY_FEES)
 
 
 def fetch_monthly_loans() -> list[dict]:
-    return run_query(_SQL_MONTHLY_LOANS)
+    return _rollup_or_live(rollups.monthly_count("loans_created"), _SQL_MONTHLY_LOANS)

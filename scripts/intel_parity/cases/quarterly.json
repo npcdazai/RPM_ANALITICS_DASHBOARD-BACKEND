@@ -1,0 +1,1 @@
+{"defaults": false, "cases": [{}, {"quarter": "2026-10-01"}, {"quarter": "2026-07-01", "mode": "full"}, {"quarter": "2026-07-01"}, {"quarter": "2026-10-01", "lf": "FINTREE FINANCE PRIVATE LIMITED"}, {"quarter": "2026-10-01", "view": "family", "dim": "campaign_family", "dim_label": "Campaign family"}]}

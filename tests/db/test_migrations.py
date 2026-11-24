@@ -1,0 +1,49 @@
+"""Index migrations 008/010 and their rollbacks apply cleanly — LOCAL DB only.
+
+Validates syntax, CONCURRENTLY-outside-a-transaction usage, IF [NOT] EXISTS
+idempotency, and that the planner can use the new indexes for the predicates
+they were designed for.
+"""
+from tests.db.conftest import apply_index_migration
+
+NEW_008 = {"idx_baf_paid_at_confirmed", "idx_wf_application_id", "idx_wf_created_at",
+           "idx_steps_completed_at", "idx_payments_type_status_completed"}
+
+
+def _indexes(conn):
+    with conn.cursor() as cur:
+        cur.execute("SELECT indexname FROM pg_indexes WHERE schemaname = 'public'")
+        names = {r[0] for r in cur.fetchall()}
+    conn.commit()
+    return names
+
+
+def test_008_apply_twice_and_rollback(fixture_db):
+    conn = fixture_db["conn"]
+    with conn.cursor() as cur:  # 008 also indexes journey_workflow_steps
+        cur.execute("""CREATE TABLE IF NOT EXISTS journey_workflow_steps (
+            workflow_id character(24), step_name text, step_code text, status text,
+            completed_at timestamptz, PRIMARY KEY (workflow_id, step_name))""")
+    conn.commit()
+    apply_index_migration(conn, "008_dashboard_indexes.sql")
+    apply_index_migration(conn, "008_dashboard_indexes.sql")   # idempotent
+    assert NEW_008 <= _indexes(conn)
+    with conn.cursor() as cur:
+        cur.execute("SET enable_seqscan = off")
+        cur.execute("EXPLAIN SELECT COUNT(*) FROM billing_assessment_fees "
+                    "WHERE assessment_fee_confirmed = true AND processing_fee_paid_at >= now() - interval '1 day'")
+        plan = "\n".join(r[0] for r in cur.fetchall())
+        cur.execute("RESET enable_seqscan")
+    conn.commit()
+    assert "idx_baf_paid_at_confirmed" in plan
+    apply_index_migration(conn, "008_dashboard_indexes.rollback.sql")
+    apply_index_migration(conn, "008_dashboard_indexes.rollback.sql")
+    assert not (NEW_008 & _indexes(conn))
+
+
+def test_010_apply_and_rollback(fixture_db):
+    conn = fixture_db["conn"]
+    apply_index_migration(conn, "010_rollup_change_indexes.sql")
+    assert "idx_core_users_synced_at" in _indexes(conn)
+    apply_index_migration(conn, "010_rollup_change_indexes.rollback.sql")
+    assert "idx_core_users_synced_at" not in _indexes(conn)

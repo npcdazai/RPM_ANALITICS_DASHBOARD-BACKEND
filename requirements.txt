@@ -14,3 +14,7 @@ duckdb>=1.0.0
 openpyxl>=3.1.0
 requests>=2.31.0
 redis>=5.0.0
+# API latency / DB pool / cache metrics (app/core/metrics.py, /metrics endpoint).
+prometheus-client>=0.20,<1
+# Lending Intelligence Excel exports (queued jobs, constant_memory mode).
+xlsxwriter>=3.1,<4

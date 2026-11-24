@@ -13,6 +13,12 @@ F-string SQL (POR §5):
   the time-dependency in services/.
 """
 from app.core.database import run_query
+from app.repositories import rollups
+
+
+def _rollup_or_live(rows, sql: str):
+    """Rollup rows when the rollup is ready, else the original live query."""
+    return rows if rows is not None else run_query(sql)
 
 
 _SQL_MONTHLY = """
@@ -64,19 +70,21 @@ _SQL_FEES_AGG = """
 
 
 def fetch_monthly() -> list[dict]:
-    return run_query(_SQL_MONTHLY)
+    return _rollup_or_live(rollups.fees_monthly(), _SQL_MONTHLY)
 
 
 def fetch_daily_full() -> list[dict]:
-    return run_query(_SQL_DAILY_FULL)
+    return _rollup_or_live(rollups.fees_daily(True), _SQL_DAILY_FULL)
 
 
 def fetch_daily_simple() -> list[dict]:
-    return run_query(_SQL_DAILY_SIMPLE)
+    return _rollup_or_live(rollups.fees_daily(False), _SQL_DAILY_SIMPLE)
 
 
 def fetch_detail() -> list[dict]:
-    return run_query(_SQL_DETAIL)
+    rows = rollups.fees_daily(True, aliases=("fee_date", "fee_count", "fee_amount", "avg_amount"),
+                              desc=True)
+    return _rollup_or_live(rows, _SQL_DETAIL)
 
 
 def fetch_total_signups() -> int:
@@ -85,7 +93,7 @@ def fetch_total_signups() -> int:
 
 def fetch_fees_agg() -> dict:
     """Returns {"cnt": int, "total": Decimal}."""
-    return run_query(_SQL_FEES_AGG)[0]
+    return _rollup_or_live(rollups.fees_agg(), _SQL_FEES_AGG)[0]
 
 
 def fetch_lender_fees(

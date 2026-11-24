@@ -1,5 +1,11 @@
 """KYC — SQL only. See docs/architecture/three-layer-refactor.md §5."""
 from app.core.database import run_query
+from app.repositories import rollups
+
+
+def _rollup_or_live(rows, sql: str):
+    """Rollup rows when the rollup is ready, else the original live query."""
+    return rows if rows is not None else run_query(sql)
 
 
 _SQL_MONTHLY_SIGNUPS = """
@@ -21,11 +27,11 @@ _SQL_TOTAL_KYC = "SELECT COUNT(*) AS cnt FROM kyc_profiles"
 
 
 def fetch_monthly_signups() -> list[dict]:
-    return run_query(_SQL_MONTHLY_SIGNUPS)
+    return _rollup_or_live(rollups.monthly_count("signups"), _SQL_MONTHLY_SIGNUPS)
 
 
 def fetch_monthly_kyc() -> list[dict]:
-    return run_query(_SQL_MONTHLY_KYC)
+    return _rollup_or_live(rollups.monthly_count("kyc_profiles"), _SQL_MONTHLY_KYC)
 
 
 def fetch_total_users() -> int:

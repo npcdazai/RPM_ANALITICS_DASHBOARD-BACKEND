@@ -14,6 +14,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
+from app.core import auth_cache
 from app.core.dependencies import require_role
 from app.core.password_policy import describe_policy, validate_password
 from app.core.roles import Role, UserPrincipal
@@ -154,6 +155,7 @@ def update_group(
     affected = groups_repo.update_group(group_id, body.name, body.description)
     if affected == 0 and not row["is_system"]:
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "update failed")
+    auth_cache.invalidate_all()  # group name is part of every member's cached state
     audit.write(
         "admin.group.updated",
         "ok",
@@ -182,6 +184,7 @@ def delete_group(
             status.HTTP_409_CONFLICT,
             "group still has users assigned; reassign them first",
         )
+    auth_cache.invalidate_all()
     audit.write(
         "admin.group.deleted",
         "ok",
@@ -223,6 +226,7 @@ def set_group_permissions(
             f"unknown permission key(s): {', '.join(sorted(unknown))}",
         )
     groups_repo.set_group_permissions(group_id, body.keys, principal.username)
+    auth_cache.invalidate_all()  # every member's permission set changed
     audit.write(
         "admin.group.permissions_updated",
         "ok",
@@ -272,6 +276,7 @@ def create_user(
         group_id=body.group_id,
         created_by=principal.username,
     )
+    auth_cache.invalidate_user(body.username)
     audit.write(
         "admin.user.created",
         "ok",
@@ -327,6 +332,11 @@ def set_user_group(
     affected = groups_repo.set_user_group(user_id, body.group_id)
     if affected == 0:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "user not found")
+    target_user = users_repo.fetch_by_id(user_id)
+    if target_user:
+        auth_cache.invalidate_user(target_user["username"])
+    else:
+        auth_cache.invalidate_all()
     audit.write(
         "admin.user.group_changed",
         "ok",
@@ -407,10 +417,19 @@ def list_audit(
     actor: Optional[str] = None,
     outcome: Optional[str] = None,
     since: Optional[str] = None,
+    before_ts: Optional[str] = None,
+    before_id: Optional[int] = None,
 ):
     """Most recent audit rows, newest first. Filterable by action prefix
     (e.g. `admin.user.`), actor username, outcome, and a `since` timestamp.
+
+    Pagination: pass `before_ts` + `before_id` (the `ts` and `id` of the last
+    row already shown) for keyset paging. `offset` still works for older
+    clients; it is ignored when the keyset pair is present.
     """
+    if (before_ts is None) != (before_id is None):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST,
+                            "before_ts and before_id must be given together")
     rows = audit_repo.list_recent(
         limit=limit,
         offset=offset,
@@ -418,6 +437,8 @@ def list_audit(
         actor=actor,
         outcome=outcome,
         since=since,
+        before_ts=before_ts,
+        before_id=before_id,
     )
     out: list[AuditRowOut] = []
     for r in rows:

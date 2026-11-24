@@ -6,6 +6,7 @@ by `_date_clause` in services/. Repo keeps the f-string template; caller
 MUST ensure the date values were sanitized through `clean_date_range`.
 """
 from app.core.database import run_query
+from app.repositories import rollups
 
 
 def fetch_reasons(d: str, limit: int = 15) -> list[dict]:
@@ -42,7 +43,12 @@ def fetch_by_stage(d: str) -> list[dict]:
     """)
 
 
-def fetch_monthly(d: str) -> list[dict]:
+def fetch_monthly(d: str, date_from=None, date_to=None) -> list[dict]:
+    """`d` is the pre-built clause for the live query; `date_from`/`date_to`
+    are the same validated dates, used to answer from the rollup when ready."""
+    rows = rollups.workflows_monthly(date_from, date_to)
+    if rows is not None:
+        return rows
     return run_query(f"""
         SELECT TO_CHAR(created_at, 'YYYY-MM') AS month,
                COUNT(*) AS total,

@@ -57,7 +57,8 @@ def summary(date_from, date_to) -> dict:
     by_entity_rows = repo.fetch_by_entity(d)
     by_stage_rows = repo.fetch_by_stage(d)
 
-    monthly_rows = repo.fetch_monthly(d)
+    monthly_rows = repo.fetch_monthly(d, date_from, date_to) if (date_from and date_to) \
+        else repo.fetch_monthly(d)
     monthly = [
         {
             "month": r["month"],

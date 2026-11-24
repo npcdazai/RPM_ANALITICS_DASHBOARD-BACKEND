@@ -1,5 +1,11 @@
 """Credit — SQL only. See docs/architecture/three-layer-refactor.md §5."""
 from app.core.database import run_query
+from app.repositories import rollups
+
+
+def _rollup_or_live(rows, sql: str):
+    """Rollup rows when the rollup is ready, else the original live query."""
+    return rows if rows is not None else run_query(sql)
 
 
 _SQL_SCORE_HISTOGRAM = """
@@ -136,11 +142,11 @@ def fetch_score_buckets() -> list[dict]:
 
 
 def fetch_monthly_trend() -> list[dict]:
-    return run_query(_SQL_MONTHLY_TREND)
+    return _rollup_or_live(rollups.credit_monthly_trend(), _SQL_MONTHLY_TREND)
 
 
 def fetch_monthly_quality() -> list[dict]:
-    return run_query(_SQL_MONTHLY_QUALITY)
+    return _rollup_or_live(rollups.credit_monthly_quality(), _SQL_MONTHLY_QUALITY)
 
 
 def fetch_bureau_scores() -> list[dict]:

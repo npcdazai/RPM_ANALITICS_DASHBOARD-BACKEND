@@ -9,37 +9,45 @@
     platform_summary_{date_from}_{date_to}
     monthly
 
-The old private `_cached` shim has been retired in favor of the standard
-`cached_endpoint(key, fn)` import — same backing cache, consistent with
-every other router in the service.
+`platform` is validated to {all, web, app} (400 otherwise). Previously any
+other value silently ran the `web` SQL under a new cache key, so junk values
+could mint unlimited keys and cold computations.
 """
 from fastapi import APIRouter, Query
 
 from app.core.cache import cached_endpoint
 from app.services import overview as svc
-from app.utils.validators import clean_date_range
+from app.utils.validators import PLATFORMS, clean_choice, clean_date_range
 
 router = APIRouter()
 
 
+def _platform(value: str) -> str:
+    return clean_choice(value, PLATFORMS, "platform", "all")
+
+
 @router.get("/kpis")
 def get_kpis(platform: str = Query("all")):
+    platform = _platform(platform)
     return cached_endpoint(f"kpis_{platform}", lambda: svc.kpis(platform))
 
 
 @router.get("/hourly")
 def get_hourly(platform: str = Query("all")):
+    platform = _platform(platform)
     return cached_endpoint(f"hourly_{platform}", lambda: svc.hourly(platform))
 
 
 @router.get("/hourly-fees")
 def get_hourly_fees(platform: str = Query("all")):
+    platform = _platform(platform)
     return cached_endpoint(f"hourly_fees_{platform}",
                            lambda: svc.hourly_fees(platform))
 
 
 @router.get("/today")
 def get_today(platform: str = Query("all")):
+    platform = _platform(platform)
     return cached_endpoint(f"today_{platform}", lambda: svc.today(platform))
 
 
@@ -49,6 +57,7 @@ def get_range_summary(
     date_to: str = None,
     platform: str = Query("all"),
 ):
+    platform = _platform(platform)
     date_from, date_to = clean_date_range(date_from, date_to)
     cache_key = f"range_{date_from}_{date_to}_{platform}"
     return cached_endpoint(cache_key,

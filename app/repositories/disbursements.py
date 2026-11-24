@@ -4,6 +4,12 @@
 MUST pass canonical YYYY-MM-DD strings. Same pattern as fees.py.
 """
 from app.core.database import run_query
+from app.repositories import rollups
+
+
+def _rollup_or_live(rows, sql: str):
+    """Rollup rows when the rollup is ready, else the original live query."""
+    return rows if rows is not None else run_query(sql)
 
 
 _SQL_MONTHLY = """
@@ -140,11 +146,11 @@ _SQL_KPI_PENDING_APPROVAL = """
 
 
 def fetch_monthly() -> list[dict]:
-    return run_query(_SQL_MONTHLY)
+    return _rollup_or_live(rollups.disb_monthly(("cnt", "gross", "net")), _SQL_MONTHLY)
 
 
 def fetch_daily() -> list[dict]:
-    return run_query(_SQL_DAILY)
+    return _rollup_or_live(rollups.disb_daily(), _SQL_DAILY)
 
 
 def fetch_status() -> list[dict]:
@@ -168,7 +174,7 @@ def fetch_hourly() -> list[dict]:
 
 
 def fetch_kpi_monthly_agg() -> dict:
-    return run_query(_SQL_KPI_MONTHLY_AGG)[0]
+    return _rollup_or_live(rollups.disb_kpi_agg(), _SQL_KPI_MONTHLY_AGG)[0]
 
 
 def fetch_kpi_pending() -> dict:
@@ -198,49 +204,49 @@ def fetch_lender_rollup(
 
             -- TODAY
             COUNT(DISTINCT d.loan_id) FILTER (
-                WHERE ((d.disbursed_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = '{today_str}'::date)
+                WHERE ((d.disbursed_at AT TIME ZONE 'Asia/Kolkata')::date = '{today_str}'::date)
             ) AS today_cnt,
             COALESCE(SUM(d.amount) FILTER (
-                WHERE ((d.disbursed_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = '{today_str}'::date)
+                WHERE ((d.disbursed_at AT TIME ZONE 'Asia/Kolkata')::date = '{today_str}'::date)
             ), 0) AS today_amt,
 
             -- YESTERDAY
             COUNT(DISTINCT d.loan_id) FILTER (
-                WHERE ((d.disbursed_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = '{yesterday_str}'::date)
+                WHERE ((d.disbursed_at AT TIME ZONE 'Asia/Kolkata')::date = '{yesterday_str}'::date)
             ) AS yesterday_cnt,
             COALESCE(SUM(d.amount) FILTER (
-                WHERE ((d.disbursed_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date = '{yesterday_str}'::date)
+                WHERE ((d.disbursed_at AT TIME ZONE 'Asia/Kolkata')::date = '{yesterday_str}'::date)
             ), 0) AS yesterday_amt,
 
             -- LAST 7 DAYS
             COUNT(DISTINCT d.loan_id) FILTER (
-                WHERE ((d.disbursed_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= '{last_7_str}'::date)
+                WHERE ((d.disbursed_at AT TIME ZONE 'Asia/Kolkata')::date >= '{last_7_str}'::date)
             ) AS last_7_cnt,
             COALESCE(SUM(d.amount) FILTER (
-                WHERE ((d.disbursed_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= '{last_7_str}'::date)
+                WHERE ((d.disbursed_at AT TIME ZONE 'Asia/Kolkata')::date >= '{last_7_str}'::date)
             ), 0) AS last_7_amt,
 
             -- LAST 30 DAYS
             COUNT(DISTINCT d.loan_id) FILTER (
-                WHERE ((d.disbursed_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= '{last_30_str}'::date)
+                WHERE ((d.disbursed_at AT TIME ZONE 'Asia/Kolkata')::date >= '{last_30_str}'::date)
             ) AS last_30_cnt,
             COALESCE(SUM(d.amount) FILTER (
-                WHERE ((d.disbursed_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= '{last_30_str}'::date)
+                WHERE ((d.disbursed_at AT TIME ZONE 'Asia/Kolkata')::date >= '{last_30_str}'::date)
             ), 0) AS last_30_amt,
 
             -- MTD (Month to Date)
             COUNT(DISTINCT d.loan_id) FILTER (
-                WHERE ((d.disbursed_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= '{mtd_str}'::date)
+                WHERE ((d.disbursed_at AT TIME ZONE 'Asia/Kolkata')::date >= '{mtd_str}'::date)
             ) AS mtd_cnt,
             COALESCE(SUM(d.amount) FILTER (
-                WHERE ((d.disbursed_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= '{mtd_str}'::date)
+                WHERE ((d.disbursed_at AT TIME ZONE 'Asia/Kolkata')::date >= '{mtd_str}'::date)
             ), 0) AS mtd_amt
 
         FROM public.lending_loan_disbursements d
         JOIN public.lending_loans l ON l.loan_id = d.loan_id
         WHERE d.status = 'completed'
           AND d.transaction_id IS NOT NULL
-          AND (d.disbursed_at AT TIME ZONE 'UTC' AT TIME ZONE 'Asia/Kolkata')::date >= '{last_30_str}'::date
+          AND (d.disbursed_at AT TIME ZONE 'Asia/Kolkata')::date >= '{last_30_str}'::date
         GROUP BY l.lender_name
         ORDER BY mtd_amt DESC;
     """

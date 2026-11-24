@@ -1,140 +1,378 @@
-"""Commercial rules used by the Executive Overview.
+"""Commercial rules for the Executive Overview and the Lending Intelligence pages.
 
-Reads the latest row from `qcm.intel_rules` (versioned: every save inserts a
-new row, the latest one wins). Falls back to the sensible defaults confirmed
-on the Manish MIS portal as of 11-Nov-2026 when the table is empty or the
-read fails, so the page keeps rendering even before migration 007 runs.
+Single source of truth: `qcm.intel_rules` (migration 007). Every save inserts a
+new row; the latest row is current; the full history is kept. Ported from
+Mis_portal_manish/intel/rules.py (DEFAULTS 13-40, history 59, _validate 66-128,
+save 131) — the document shape is the portal's, so a row imported by
+scripts/import_intel_config.py is used as-is.
 
-One module-level cache (60 s TTL) absorbs the DB hit — an overview request
-reads the rules once and cheap subsequent accesses hit the cache. Call
-`invalidate()` after a rules edit to force a refresh.
+Legacy rows
+    Migration 007 seeded a flatter shape: `pf_rate`, `gst` (a fraction),
+    `partner_af_share`, `partner_window_days` and short lender names. Such a
+    row is converted on read (`_upgrade`), so the backend works before and
+    after the import.
 
-Public surface kept source-compatible with the pre-DB version:
-  * module attributes `PF_RATE`, `GST`, `PARTNER_AF_SHARE`,
-    `PARTNER_WINDOW_DAYS` still work (served through PEP-562 `__getattr__`).
-  * `lender_client_share(lender, on_date)` and `qm_commission(loan, lender,
-    on_date)` keep the same signatures.
+Lender names
+    The portal matches lenders by their full legal name, exactly (enrich(),
+    metrics.py:110-113). The backend's older filters use short tokens
+    ("fintree"). `canonical_lender()` maps a short token or alias to the full
+    name; rule rows written with short names are canonicalised on read.
+
+Versioning
+    `version()` is the id of the latest rules row. It goes into every intel
+    page's cache key, so a save makes every cached page stale at once. A save
+    also publishes the new id in Redis (`qm:meta:rules_version`) so every
+    worker drops its 60-second in-process copy immediately.
+
+Back-compat surface (Executive Overview, older callers):
+    module attributes PF_RATE / GST / PARTNER_AF_SHARE / PARTNER_WINDOW_DAYS,
+    `lender_client_share()`, `qm_commission()`, and the derived keys
+    `pf_rate`, `partner_af_share`, `partner_window_days` in `current()`.
 """
 from __future__ import annotations
 
+import copy
+import json
 import logging
 import threading
 import time
 from datetime import date
 
-from app.core.database import run_query
+from app.core.database import run_query, run_write
 
 logger = logging.getLogger(__name__)
 
-# Defaults mirror the seed row in migration 007. If the table doesn't exist
-# or is empty, the page still renders with correct numbers.
-DEFAULTS: dict = {
-    "pf_rate":             0.15,
-    "gst":                 0.18,
-    "partner_af_share":    0.50,
-    "partner_window_days": 30,
-    "lenders": [
-        {"lender": "fintree", "client_share_pct": 3.5,  "effective_from": "2026-01-01"},
-        {"lender": "ruloans", "client_share_pct": 2.25, "effective_from": "2026-01-01"},
-        {"lender": "ruloans", "client_share_pct": 2.5,  "effective_from": "2026-07-01"},
-    ],
+# Full legal names as they appear in kyc_profiles / journey_workflows.lender_name.
+LENDER_ALIASES: dict[str, str] = {
+    "fintree": "FINTREE FINANCE PRIVATE LIMITED",
+    "ruloans": "RULOANS FINANCIAL SERVICES P LTD",
 }
 
+# Mis_portal_manish/intel/rules.py:13-40, verbatim.
+DEFAULTS: dict = {
+    "af_share": [  # by channel ('*' = every channel without its own row); picked by AF payment date
+        {"channel": "*", "share_pct": 50.0, "window_days": 30, "effective_from": "2026-01-01"},
+    ],
+    "direct_channels": ["unknown"],   # company-direct sources: never share AF
+    "lenders": [
+        {"lender": "FINTREE FINANCE PRIVATE LIMITED", "client_share_pct": 3.5, "effective_from": "2026-01-01", "settle_days": 14},
+        {"lender": "RULOANS FINANCIAL SERVICES P LTD", "client_share_pct": 2.25, "effective_from": "2026-01-01", "settle_days": 7},
+        {"lender": "RULOANS FINANCIAL SERVICES P LTD", "client_share_pct": 2.5, "effective_from": "2026-07-01", "settle_days": 7},
+    ],
+    "gst_pct": 18.0,
+    "partner_payout_days": 15,
+    "gst": {
+        "rate_pct": 18.0,
+        "interest_classification": "TAXABLE_SERVICE",
+        "lenders": [
+            {"lender": "RULOANS FINANCIAL SERVICES P LTD", "af_mode": "direct", "pf_share_pct": 12.5, "interest_share_pct": 1.0},
+            {"lender": "FINTREE FINANCE PRIVATE LIMITED", "af_mode": "via_lender", "pf_share_pct": 11.5, "interest_share_pct": 1.17},
+        ],
+    },
+    "targets": {
+        "2026-10": {"disb_amount": 40000000, "ats": 5120, "af_to_disb_pct": 12.75, "signup_to_af_pct": 14.51},
+    },
+    "costs": {"per_signup": 0.0, "per_af": 0.0, "per_disbursal": 0.0, "overhead_per_month": 0.0,
+              "include_whatsapp_cost": True},
+}
+
+# Executive Overview's commission formula uses a flat PF rate (the portal uses
+# each loan's actual processing fee). Kept for back-compat only.
+_DEFAULT_PF_RATE = 0.15
+
 _CACHE_TTL_SECONDS = 60.0
+_REDIS_VERSION_KEY = "qm:meta:rules_version"
 _cache_lock = threading.Lock()
-_cache: dict = {"value": None, "expires_at": 0.0}
+_cache: dict = {"value": None, "expires_at": 0.0, "id": 0}
+
+
+# ── Reading ──────────────────────────────────────────────────────────────────
+
+def canonical_lender(name: str | None) -> str | None:
+    """Full legal lender name for a short token / alias / full name.
+    Unknown names are returned trimmed and unchanged."""
+    if name is None:
+        return None
+    raw = str(name).strip()
+    if not raw:
+        return raw
+    low = raw.lower()
+    if low in LENDER_ALIASES:
+        return LENDER_ALIASES[low]
+    for full in LENDER_ALIASES.values():
+        if full.lower() == low:
+            return full
+    first = low.split(" ")[0]
+    if first in LENDER_ALIASES and LENDER_ALIASES[first].lower().startswith(low):
+        return LENDER_ALIASES[first]
+    return raw
+
+
+def _upgrade(live: dict) -> dict:
+    """Convert a migration-007-shaped row to the portal shape (see module doc)."""
+    live = copy.deepcopy(live or {})
+    if isinstance(live.get("gst"), (int, float)):
+        live.setdefault("gst_pct", float(live["gst"]) * 100.0)
+        live.pop("gst")
+    if "af_share" not in live and "partner_af_share" in live:
+        live["af_share"] = [{
+            "channel": "*",
+            "share_pct": float(live["partner_af_share"]) * 100.0,
+            "window_days": int(live.get("partner_window_days") or 30),
+            "effective_from": "2026-01-01",
+        }]
+    for row in live.get("lenders") or []:
+        row["lender"] = canonical_lender(row.get("lender"))
+        row.setdefault("settle_days", 14)
+    for key in ("lender_limits", "charges_share"):
+        for row in live.get(key) or []:
+            row["lender"] = canonical_lender(row.get("lender"))
+    if isinstance(live.get("gst"), dict):
+        for row in live["gst"].get("lenders") or []:
+            row["lender"] = canonical_lender(row.get("lender"))
+    return live
+
+
+def _derive_backcompat(rules: dict) -> dict:
+    star = [t for t in rules.get("af_share") or [] if t.get("channel") == "*"]
+    star = sorted(star, key=lambda t: t.get("effective_from") or "")
+    latest = star[-1] if star else {"share_pct": 50.0, "window_days": 30}
+    rules.setdefault("pf_rate", _DEFAULT_PF_RATE)
+    rules["partner_af_share"] = float(latest.get("share_pct") or 0) / 100.0
+    rules["partner_window_days"] = int(latest.get("window_days") or 30)
+    return rules
 
 
 def _fetch_latest() -> dict | None:
-    """Read the latest `qcm.intel_rules` row. Returns None when the table is
-    empty or any error occurs — the caller then falls back to DEFAULTS."""
     try:
-        rows = run_query("SELECT rules FROM qcm.intel_rules ORDER BY id DESC LIMIT 1")
-    except Exception as exc:  # noqa: BLE001 — never let rules read break the page
+        rows = run_query("SELECT id, rules, saved_at, saved_by FROM qcm.intel_rules "
+                         "ORDER BY id DESC LIMIT 1")
+    except Exception as exc:  # noqa: BLE001 — never let a rules read break a page
         logger.warning("intel_rules fetch failed, using defaults: %s", exc)
         return None
-    if not rows:
+    return rows[0] if rows else None
+
+
+def _redis_version() -> int | None:
+    try:
+        from app.core import cache
+        if not cache._redis_ok or cache._client is None:
+            return None
+        v = cache._client.get(_REDIS_VERSION_KEY)
+        return int(v) if v else None
+    except Exception:  # noqa: BLE001 — Redis is only a hint
         return None
-    return rows[0]["rules"] or None
 
 
 def current() -> dict:
-    """Live merged rules dict. Cached for 60 s."""
+    """Merged rules dict (DEFAULTS ← latest row). Cached for 60 s per process,
+    dropped early when another worker publishes a newer version."""
     now = time.monotonic()
     with _cache_lock:
-        if _cache["value"] is not None and _cache["expires_at"] > now:
+        fresh = _cache["value"] is not None and _cache["expires_at"] > now
+        cached_id = _cache["id"]
+    if fresh:
+        rv = _redis_version()
+        if rv is None or rv <= cached_id:
             return _cache["value"]
 
-    live = _fetch_latest() or {}
-    merged = {**DEFAULTS, **live}
-
+    row = _fetch_latest()
+    merged = copy.deepcopy(DEFAULTS)
+    rid = 0
+    if row:
+        merged.update(_upgrade(row["rules"] or {}))
+        rid = int(row["id"])
+        merged["_saved_at"] = row["saved_at"].isoformat() if row.get("saved_at") else None
+        merged["_saved_by"] = row.get("saved_by")
+    merged["_version"] = rid
+    merged = _derive_backcompat(merged)
     with _cache_lock:
-        _cache["value"] = merged
-        _cache["expires_at"] = now + _CACHE_TTL_SECONDS
+        _cache.update(value=merged, expires_at=now + _CACHE_TTL_SECONDS, id=rid)
     return merged
 
 
+def version() -> int:
+    """Id of the current rules row (0 = defaults only). Goes into cache keys."""
+    return int(current().get("_version") or 0)
+
+
 def invalidate() -> None:
-    """Drop the cache. Call after an admin edit so the next request reloads."""
     with _cache_lock:
-        _cache["value"] = None
-        _cache["expires_at"] = 0.0
+        _cache.update(value=None, expires_at=0.0)
+
+
+def history(limit: int = 20) -> list[dict]:
+    rows = run_query("SELECT id, saved_at, saved_by, note FROM qcm.intel_rules "
+                     "ORDER BY id DESC LIMIT %(n)s", {"n": int(limit)})
+    return [{"id": r["id"], "saved_at": r["saved_at"].isoformat() if r["saved_at"] else None,
+             "saved_by": r["saved_by"], "note": r["note"]} for r in rows]
+
+
+def gst_rate() -> float:
+    """GST as a fraction (0.18)."""
+    return float(current().get("gst_pct", 18.0)) / 100.0
+
+
+# ── Validation and saving (rules.py:66-137) ──────────────────────────────────
+
+def validate(r: dict) -> dict:
+    """Return the cleaned rules document or raise ValueError. Same rules as the
+    portal's `_validate`, plus lender names canonicalised to full names."""
+    if not isinstance(r, dict):
+        raise ValueError("rules must be an object")
+    r = copy.deepcopy(r)
+    out = copy.deepcopy(DEFAULTS)
+    try:
+        for row in r.get("af_share", []):
+            sp = float(row["share_pct"])
+            if not 0 <= sp <= 100:
+                raise ValueError("share % must be 0-100")
+            row["window_days"] = int(row.get("window_days") or 30)
+            if not row.get("channel"):
+                raise ValueError("af_share rows need a channel ('*' for all)")
+            if not row.get("effective_from"):
+                raise ValueError("af_share rows need effective_from (YYYY-MM-DD)")
+            date.fromisoformat(str(row["effective_from"]))
+        out["af_share"] = r.get("af_share") or out["af_share"]
+        out["direct_channels"] = [c for c in r.get("direct_channels", out["direct_channels"]) if c]
+        for row in r.get("lenders", []):
+            if not 0 <= float(row["client_share_pct"]) <= 15:
+                raise ValueError("client share % must be 0-15")
+            row["lender"] = canonical_lender(row.get("lender"))
+            date.fromisoformat(str(row["effective_from"]))
+        out["lenders"] = r.get("lenders") or out["lenders"]
+        out["gst_pct"] = float(r.get("gst_pct", out["gst_pct"]))
+        out["partner_payout_days"] = int(r.get("partner_payout_days", out["partner_payout_days"]))
+        g = r.get("gst") or {}
+        if g:
+            out["gst"]["rate_pct"] = float(g.get("rate_pct", 18))
+            cls = g.get("interest_classification", "TAXABLE_SERVICE")
+            if cls not in ("TAXABLE_SERVICE", "EXEMPT_VERIFIED"):
+                raise ValueError("interest classification must be TAXABLE_SERVICE or EXEMPT_VERIFIED")
+            out["gst"]["interest_classification"] = cls
+            if g.get("lenders"):
+                for x in g["lenders"]:
+                    if x.get("af_mode") not in ("direct", "via_lender"):
+                        raise ValueError("af_mode must be direct or via_lender")
+                    if not (0 <= float(x["pf_share_pct"]) <= 15 and 0 <= float(x["interest_share_pct"]) <= 5):
+                        raise ValueError("PF share 0-15%, interest share 0-5% of loan")
+                    x["lender"] = canonical_lender(x.get("lender"))
+                out["gst"]["lenders"] = g["lenders"]
+        if r.get("npa_days") is not None:
+            nd = int(r["npa_days"])
+            if not 1 <= nd <= 720:
+                raise ValueError("NPA days must be 1-720")
+            out["npa_days"] = nd
+        if r.get("ageing_buckets"):
+            out["ageing_buckets"] = ",".join(str(int(x)) for x in str(r["ageing_buckets"]).split(",") if x.strip())
+        if r.get("standards") is not None:
+            st = {}
+            for k, v in (r.get("standards") or {}).items():
+                if v is None or v.get("value") in (None, ""):
+                    continue
+                st[k] = {"value": float(v["value"]),
+                         "direction": "lower" if v.get("direction") == "lower" else "higher"}
+            out["standards"] = st
+        if r.get("lender_limits") is not None:
+            out["lender_limits"] = [{"lender": canonical_lender(x["lender"]), "limit": float(x.get("limit") or 0),
+                                     "effective_from": x.get("effective_from")}
+                                    for x in r["lender_limits"] if x.get("lender")]
+        if r.get("charges_share") is not None:
+            cs = []
+            for x in r["charges_share"]:
+                p = float(x.get("lender_share_pct") or 0)
+                if not 0 <= p <= 100:
+                    raise ValueError("charges share 0-100%")
+                cs.append({"lender": canonical_lender(x["lender"]), "lender_share_pct": p})
+            out["charges_share"] = cs
+        for m, t in (r.get("targets") or {}).items():
+            if len(m) != 7 or m[4] != "-":
+                raise ValueError("target months must be YYYY-MM")
+            out["targets"][m] = {k: float(t[k]) for k in ("disb_amount", "ats", "af_to_disb_pct", "signup_to_af_pct")
+                                 if t.get(k) not in (None, "")}
+            if out["targets"][m] and min(out["targets"][m].values()) <= 0:
+                raise ValueError("targets must be positive")
+            if t.get("coll_amount") not in (None, "", 0):
+                out["targets"][m]["coll_amount"] = float(t["coll_amount"])
+        out["costs"].update({k: (bool(v) if k == "include_whatsapp_cost" else float(v or 0))
+                             for k, v in (r.get("costs") or {}).items()})
+    except (KeyError, TypeError) as exc:
+        raise ValueError(f"malformed rules: missing or invalid {exc}") from exc
+    return out
+
+
+def _publish_version() -> None:
+    try:
+        from app.core import cache
+        rows = run_query("SELECT max(id) AS id FROM qcm.intel_rules")
+        if cache._redis_ok and cache._client is not None and rows and rows[0]["id"]:
+            cache._client.set(_REDIS_VERSION_KEY, int(rows[0]["id"]))
+    except Exception as exc:  # noqa: BLE001 — the 60 s TTL still bounds staleness
+        logger.warning("could not publish rules version: %s", exc)
+
+
+def save(r: dict, who: str | None = None, note: str | None = None) -> dict:
+    """Validate and insert a new rules row; returns the cleaned document."""
+    clean = validate(r)
+    run_write("INSERT INTO qcm.intel_rules (saved_by, note, rules) VALUES (%s, %s, %s::jsonb)",
+              (who, note, json.dumps(clean)))
+    invalidate()
+    _publish_version()
+    return clean
+
+
+def update(patch: dict, who: str | None = None, note: str | None = None) -> dict:
+    """Read-modify-write: apply `patch` (top-level keys; `targets` merged by
+    month) on the current rules and save. Used by the pages that edit one part
+    of the rules (target inputs, standards, lender limits, NPA days)."""
+    base = {k: v for k, v in current().items() if not k.startswith("_")
+            and k not in ("pf_rate", "partner_af_share", "partner_window_days")}
+    for k, v in (patch or {}).items():
+        if k == "targets" and isinstance(v, dict):
+            base.setdefault("targets", {}).update(v)
+        else:
+            base[k] = v
+    return save(base, who=who, note=note)
 
 
 # ── Back-compat constants via PEP 562 ────────────────────────────────────────
-# Keeps `R.PF_RATE`, `R.GST`, … working without touching call sites.
-_ATTR_MAP = {
-    "PF_RATE":             "pf_rate",
-    "GST":                 "gst",
-    "PARTNER_AF_SHARE":    "partner_af_share",
-    "PARTNER_WINDOW_DAYS": "partner_window_days",
-}
-
 
 def __getattr__(name: str):
-    if name in _ATTR_MAP:
-        return current()[_ATTR_MAP[name]]
+    if name == "PF_RATE":
+        return current()["pf_rate"]
+    if name == "GST":
+        return gst_rate()
+    if name == "PARTNER_AF_SHARE":
+        return current()["partner_af_share"]
+    if name == "PARTNER_WINDOW_DAYS":
+        return current()["partner_window_days"]
     raise AttributeError(f"module 'app.services._intel_rules' has no attribute {name!r}")
 
 
-# ── Lender rate lookup ───────────────────────────────────────────────────────
+# ── Lender rate lookup (Executive Overview) ──────────────────────────────────
 
-def _matches(name_lower: str, cfg_lender: str) -> bool:
-    """Lenient lender-name match. Both the DB rule row and the data source may
-    carry different casings / short vs. full legal names (e.g. 'fintree' vs
-    'FINTREE FINANCE PRIVATE LIMITED') so substring-match on lowercase and
-    accept either direction."""
-    cfg = (cfg_lender or "").strip().lower()
-    if not cfg or not name_lower:
-        return False
-    return cfg in name_lower or name_lower in cfg
+def _matches(name: str, cfg_lender: str) -> bool:
+    """Exact match on the canonical full name (portal semantics)."""
+    return bool(name) and canonical_lender(name) == canonical_lender(cfg_lender)
 
 
 def lender_client_share(lender: str, on_date: date | None = None) -> float:
-    """Client share (as a fraction, e.g. 0.035) to subtract from PF before
-    GST. Picks the configured row whose `effective_from` is on-or-before
-    `on_date`; ties resolve to the latest effective date. Returns 0 for an
-    unknown lender so the commission reduces to PF / (1 + GST) — a safe floor
-    that is easy to spot in the UI."""
+    """Client share (fraction) of the configured row whose effective_from is
+    on or before `on_date` (latest such row wins). 0 for an unknown lender."""
     if not lender:
         return 0.0
-    name_lower = lender.strip().lower()
-    rules = current()
-
     best: tuple[date, dict] | None = None
-    for row in rules.get("lenders", []):
-        if not _matches(name_lower, row.get("lender", "")):
+    for row in current().get("lenders", []):
+        if not _matches(lender, row.get("lender", "")):
             continue
-        ef_raw = row.get("effective_from")
         try:
-            ef = date.fromisoformat(ef_raw) if ef_raw else date.min
+            ef = date.fromisoformat(row["effective_from"]) if row.get("effective_from") else date.min
         except (TypeError, ValueError):
             ef = date.min
         if on_date is not None and ef > on_date:
             continue
         if best is None or ef >= best[0]:
             best = (ef, row)
-
     if best is None:
         return 0.0
     try:
@@ -144,14 +382,10 @@ def lender_client_share(lender: str, on_date: date | None = None) -> float:
 
 
 def qm_commission(loan_amount: float, lender: str, on_date: date | None = None) -> float:
-    """Net-of-GST QM commission on one disbursal.
-
-        commission = (loan × (pf_rate − client_share)) ÷ (1 + gst)
-
-    Returns 0 if the bracket is negative — should never happen with the
-    configured shares, but keeps an aggregate from going negative on a future
-    rate edit that briefly inverts the relationship."""
+    """Executive Overview's flat-rate commission:
+    (loan × (pf_rate − client_share)) ÷ (1 + gst), floored at 0. The intel
+    pages use the portal's per-loan formula instead (app/services/_sql/intel.py)."""
     rules = current()
     share = lender_client_share(lender, on_date)
     gross = float(loan_amount) * (float(rules["pf_rate"]) - share)
-    return max(gross, 0.0) / (1.0 + float(rules["gst"]))
+    return max(gross, 0.0) / (1.0 + gst_rate())
