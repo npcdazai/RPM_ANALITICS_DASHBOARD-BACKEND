@@ -1,6 +1,6 @@
 -- 014_journey_facts_event_indexes.sql
 --
--- STATUS: WRITTEN, NOT APPLIED. Rollback: 014_journey_facts_event_indexes.rollback.sql
+-- STATUS: APPLIED to the configured backend database on 2026-11-24. Rollback: 014_journey_facts_event_indexes.rollback.sql
 -- Depends on: 013 (extended journey_facts columns).
 -- Run with psql outside a transaction: CREATE INDEX CONCURRENTLY cannot run
 -- inside BEGIN/COMMIT. These partial indexes bound the daily period page's

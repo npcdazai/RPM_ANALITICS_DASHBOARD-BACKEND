@@ -71,17 +71,24 @@ def daily_targets(month: str, monthly: dict) -> dict:
 
 def _counts(f: dict, lo: date, hi: date) -> dict[date, dict]:
     """Per IST day in [lo, hi]: signups, AF payments, disbursals, disbursed ₹
-    (event dates, global slicers)."""
+    (event dates, global slicers) — metrics.py:1288-1291 / 1309-1310.
+
+    Three range scans, one per event column, so each uses its own index
+    (journey_facts_signup_idx / _af_idx / _disb_idx, migration 013). A shared
+    `WITH x AS (SELECT * …)` referenced three times is materialised by
+    Postgres, i.e. a full copy of the filtered facts table on every call.
+    `af_paid` is `af_at IS NOT NULL` (journeys.py), so it changes no row and
+    lets the partial AF index match."""
     b = I.Binder({"d0": lo.isoformat(), "d1": hi.isoformat()})
     rows = run_query(f"""
-        WITH x AS (SELECT * FROM {I.FACTS} f WHERE {I.filters_sql(f, b)})
-        SELECT 's' AS k, signup_at::date AS d, COUNT(*) AS n, 0::numeric AS amt FROM x
-         WHERE {I.in_range('signup_at')} GROUP BY 2
+        SELECT 's' AS k, f.signup_at::date AS d, COUNT(*) AS n, 0::numeric AS amt FROM {I.FACTS} f
+         WHERE {I.filters_sql(f, b)} AND {I.in_range('f.signup_at')} GROUP BY 2
         UNION ALL
-        SELECT 'a', af_at::date, COUNT(*), 0 FROM x WHERE {I.in_range('af_at')} GROUP BY 2
+        SELECT 'a', f.af_at::date, COUNT(*), 0 FROM {I.FACTS} f
+         WHERE {I.filters_sql(f, b)} AND f.af_paid AND {I.in_range('f.af_at')} GROUP BY 2
         UNION ALL
-        SELECT 'd', disbursed_at::date, COUNT(*), COALESCE(SUM(principal_amount), 0) FROM x
-         WHERE disbursed AND {I.in_range('disbursed_at')} GROUP BY 2""", b.params)
+        SELECT 'd', f.disbursed_at::date, COUNT(*), COALESCE(SUM(f.principal_amount), 0) FROM {I.FACTS} f
+         WHERE {I.filters_sql(f, b)} AND f.disbursed AND {I.in_range('f.disbursed_at')} GROUP BY 2""", b.params)
     out: dict[date, dict] = {}
     for r_ in rows:
         o = out.setdefault(r_["d"], {"s": 0, "a": 0, "d": 0, "amt": 0.0})
@@ -109,7 +116,7 @@ def _af_by_lender(f: dict, start: date, last: date) -> dict:
     b = I.Binder({"d0": start.isoformat(), "d1": last.isoformat()})
     rows = run_query(f"""
         SELECT f.lender AS k, COUNT(*) AS n FROM {I.FACTS} f
-        WHERE {I.filters_sql(f, b)} AND {I.in_range('f.af_at')} AND f.lender IS NOT NULL
+        WHERE {I.filters_sql(f, b)} AND f.af_paid AND {I.in_range('f.af_at')} AND f.lender IS NOT NULL
         GROUP BY 1""", b.params)
     return {r_["k"]: int(r_["n"]) for r_ in rows}
 
@@ -358,9 +365,9 @@ def _parse_date(s: str) -> date | None:
     return None
 
 
-def read_table(data: bytes) -> list[dict]:
-    """CSV (utf-8 / BOM) or .xlsx (first sheet) → rows of strings, headers
-    lower-cased and trimmed (ops._read_table)."""
+def _read_head_rows(data: bytes) -> tuple[list[str], list[dict]]:
+    """CSV (utf-8 / BOM) or .xlsx (first sheet) → (headers, rows of strings),
+    headers lower-cased and trimmed (ops._read_table + upload_targets:328)."""
     if data[:2] == b"PK":
         from openpyxl import load_workbook
         ws = load_workbook(io.BytesIO(data), read_only=True, data_only=True).worksheets[0]
@@ -370,16 +377,24 @@ def read_table(data: bytes) -> list[dict]:
         for vals in it:
             rows.append({h: ("" if v is None else (v.date().isoformat() if isinstance(v, datetime) else str(v)))
                          for h, v in zip(head, vals)})
-        return rows
+        return head, rows
     txt = data.decode("utf-8-sig", errors="replace")
     rd = csv.DictReader(io.StringIO(txt))
-    return [{(k or "").strip().lower(): (v or "") for k, v in row.items()} for row in rd]
+    rows = [{(k or "").strip().lower(): (v or "") for k, v in row.items()} for row in rd]
+    return [(h or "").strip().lower() for h in (rd.fieldnames or [])], rows
+
+
+def read_table(data: bytes) -> list[dict]:
+    return _read_head_rows(data)[1]
 
 
 def upload(data: bytes, who: str | None) -> dict:
-    """ops.upload_targets: upsert every non-blank metric cell; bad dates skipped."""
-    rows = read_table(data)
-    if not rows or "date" not in rows[0]:
+    """ops.upload_targets: upsert every non-blank metric cell; bad dates skipped.
+    Same checks, same order as the portal: no 'date' column → that message;
+    a 'date' column with no parseable date (incl. a header-only file) →
+    'no valid dates found'."""
+    head, rows = _read_head_rows(data)
+    if "date" not in head:
         raise ValueError("first column must be 'date' (YYYY-MM-DD) — download the format to see it")
     parsed = [(_parse_date(r_.get("date")), r_) for r_ in rows]
     bad = sum(1 for d, _ in parsed if d is None)

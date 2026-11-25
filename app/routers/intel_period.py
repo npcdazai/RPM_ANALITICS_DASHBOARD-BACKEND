@@ -27,6 +27,7 @@ from app.services import (
     _intel_rules as R, audit, intel_daily, intel_forecast, intel_monthly, intel_quarterly, intel_target,
     intel_yearly,
 )
+from app.services.intel_period import now_ist
 
 router = APIRouter()
 
@@ -95,7 +96,12 @@ def get_target(request: Request):
     f = _f(request, "target")
     require_ready("journey_facts")
     f["tv"] = intel_targets.version_token()
-    return cached_endpoint(f"intel_target_{key_of(f)}", lambda: envelope(f, intel_target.page))
+    # The page's "today" (running day / full days / remaining days) is the IST
+    # date, so it is part of the key: the portal's cache rolls with its 15-min
+    # data build, and an entry computed before IST midnight must not be served
+    # after it while the DB is quiet.
+    return cached_endpoint(f"intel_target_{key_of(f)}_{now_ist().date().isoformat()}",
+                           lambda: envelope(f, intel_target.page))
 
 
 @router.get("/forecast", dependencies=[Depends(require_permission("dash.forecast"))])
@@ -109,6 +115,10 @@ def get_forecast(request: Request):
 # ── Target writes ────────────────────────────────────────────────────────────
 
 def _month_or_400(value: str | None) -> str:
+    """YYYY-MM; blank = the current IST month (portal app.py:777
+    `datetime.now(IST)`, not the server's local date)."""
+    if value in (None, ""):
+        return now_ist().strftime("%Y-%m")
     try:
         return month(default_today=True)(value, "month")
     except HTTPException as e:
@@ -159,10 +169,20 @@ def target_inputs(request: Request, payload: dict = Body(...),
     """Save the month's target inputs into the commercial rules
     (targets[month] = {disb_amount, ats, af_to_disb_pct, signup_to_af_pct, coll_amount}).
     Body: {"month": "YYYY-MM", "disb_amount": …, "ats": …, "af_to_disb_pct": …,
-    "signup_to_af_pct": …, "coll_amount": …, "note": "…"}."""
+    "signup_to_af_pct": …, "coll_amount": …, "note": "…"}.
+
+    Same payload the portal's "Save target" posts (intel.html:326-327): all
+    four inputs always sent, a blank one as 0 (JS `+''`), so a partial target
+    is refused by the positive check (400) instead of being saved and then
+    breaking the page's target chain; a blank Collection ₹ is 0 = removed."""
     m = _month_or_400(payload.get("month"))
-    t = {k: payload.get(k) for k in ("disb_amount", "ats", "af_to_disb_pct", "signup_to_af_pct", "coll_amount")
-         if payload.get(k) not in (None, "")}
+
+    def _v(k):
+        v = payload.get(k)
+        return 0 if v in (None, "") else v
+
+    t = {k: _v(k) for k in ("disb_amount", "ats", "af_to_disb_pct", "signup_to_af_pct")}
+    t["coll_amount"] = _v("coll_amount") or 0
     try:
         clean = R.update({"targets": {m: t}}, who=principal.username,
                          note=(payload.get("note") or f"target {m}")[:200])

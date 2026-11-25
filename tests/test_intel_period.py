@@ -7,6 +7,7 @@ target-sheet chain, and the forecast's bincount / convolution / pipeline maths.
 from datetime import date
 
 import pytest
+from fastapi import HTTPException
 
 from app.services import intel_forecast as F
 from app.services import intel_period as P
@@ -107,6 +108,123 @@ def test_upload_parses_csv_skips_bad_dates_and_blanks(monkeypatch):
 def test_upload_rejects_missing_date_column():
     with pytest.raises(ValueError):
         T.upload(b"day,signups\n2026-11-01,3\n", None)
+
+
+def test_upload_header_only_is_no_valid_dates_like_the_portal():
+    # portal: a 'date' column with no rows passes the column check and fails on dates
+    with pytest.raises(ValueError, match="no valid dates found"):
+        T.upload("﻿date,signups,af,disb_count,disb_amount,coll_amount\n".encode(), None)
+    with pytest.raises(ValueError, match="first column must be 'date'"):
+        T.upload(b"", None)
+
+
+# ── target page (Target vs Actual) ───────────────────────────────────────────
+
+def test_counts_sql_uses_one_range_scan_per_event_column(monkeypatch):
+    seen = {}
+
+    def fake_query(sql, params=None):
+        seen["sql"], seen["params"] = sql, params
+        return [{"k": "s", "d": date(2026, 11, 1), "n": 5, "amt": 0},
+                {"k": "a", "d": date(2026, 11, 1), "n": 2, "amt": 0},
+                {"k": "d", "d": date(2026, 11, 1), "n": 1, "amt": 5000}]
+    monkeypatch.setattr(T, "run_query", fake_query)
+    out = T._counts({"channel": "Meta", "dim": "channel"}, date(2026, 11, 1), date(2026, 11, 3))
+    assert out == {date(2026, 11, 1): {"s": 5, "a": 2, "d": 1, "amt": 5000.0}}
+    sql = " ".join(seen["sql"].split())
+    assert "WITH x" not in sql                          # no materialised full copy of the facts
+    assert sql.count("FROM analytics.journey_facts f") == 3
+    assert "f.af_paid AND" in sql and "f.disbursed AND" in sql
+    assert seen["params"]["d0"] == "2026-11-01" and "Meta" in seen["params"].values()
+
+
+def _fake_page_env(monkeypatch, rules, uploads=(), now=(2026, 11, 3, 15, 0)):
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    ist = timezone(timedelta(hours=5, minutes=30))
+    monkeypatch.setattr(T, "R", SimpleNamespace(current=lambda: rules))
+    monkeypatch.setattr(T, "now_ist", lambda: datetime(*now, tzinfo=ist))
+    monkeypatch.setattr(T, "_as_of", lambda: datetime(*now, tzinfo=ist))
+    monkeypatch.setattr(T.repo, "fetch_range", lambda d0, d1: list(uploads))
+    # Nov 1: 100 signups, 30 AF, 10 disbursals ₹50,000; Nov 2: 50 / 10 / 4 ₹16,000; Nov 3 (today): 7 / 1 / 1 ₹6,000
+    C = {date(2026, 11, 1): {"s": 100, "a": 30, "d": 10, "amt": 50000.0},
+         date(2026, 11, 2): {"s": 50, "a": 10, "d": 4, "amt": 16000.0},
+         date(2026, 11, 3): {"s": 7, "a": 1, "d": 1, "amt": 6000.0}}
+    monkeypatch.setattr(T, "_counts", lambda f, lo, hi: C)
+    monkeypatch.setattr(T, "_mtd_groups", lambda f, key, s, l: [{"k": "FINTREE X", "disb": 15, "amt": 72000, "ats": 4800}])
+    monkeypatch.setattr(T, "_af_by_lender", lambda f, s, l: {"FINTREE X": 41})
+
+
+_NOV = {"targets": {"2026-11": {"disb_amount": 600000.0, "ats": 5000.0, "af_to_disb_pct": 40.0, "signup_to_af_pct": 25.0}}}
+
+
+def test_page_target_monthly_split(monkeypatch):
+    _fake_page_env(monkeypatch, _NOV)
+    out = T.page({"month": "2026-11", "dim": "channel", "dim_label": "Channel"})
+    assert out["has_target"] and out["plan"]["daily_disb_amount"] == 20000 and out["plan"]["daily_disb"] == 4
+    k = {x["label"]: x["value"] for x in out["kpis"]}
+    assert k["MTD disbursed"] == 72000 and k["MTD disbursals"] == 15 and k["ATS MTD"] == 4800
+    assert k["vs pace to date"] == 165.0                 # 2 full days: 66,000 vs 40,000
+    assert k["Needed per remaining day"] == 19071.43      # (600,000 - 66,000) / 28 days incl. today
+    days = next(s for s in out["sections"] if s["title"] == "Daily — target vs actual")
+    assert [d["status"] for d in days["rows"][:4]] == ["met", "short", "running", "upcoming"]
+    assert "src" not in days["rows"][0] and all(c["key"] != "src" for c in days["columns"])
+    ov = {x["metric"]: x for x in out["sections"][0]["rows"]}
+    # last 3 complete days before today = 31 Oct, 1 & 2 Nov (31 Oct has no events)
+    assert ov["AF → disbursal ratio % (last 3 days)"]["actual"] == 35.0
+    assert ov["AF → disbursal ratio % (last 3 days)"]["gap_pp"] == -5.0
+    assert [n["item"] for n in out["needs"]] == ["Monthly collection target"]
+
+
+def test_page_target_uploaded_day_overrides_daily_table_not_chart(monkeypatch):
+    up = [{"day": date(2026, 11, 2), "metric": "disb_amount", "value": 15000.0}]
+    _fake_page_env(monkeypatch, _NOV, up)
+    out = T.page({"month": "2026-11", "dim": "channel", "dim_label": "Channel"})
+    days = next(s for s in out["sections"] if s["title"] == "Daily — target vs actual")["rows"]
+    assert days[1]["t_amt"] == 15000 and days[1]["src"] == "uploaded" and days[1]["status"] == "met"
+    assert days[0]["src"] == "monthly ÷ days" and days[1]["t_cum_amt"] == 35000
+    chart = next(s for s in out["sections"] if s["type"] == "lines")["rows"]
+    assert chart[1]["target"] == 0.4                     # chart keeps the monthly split (portal order)
+
+
+def test_page_without_target_asks_for_one(monkeypatch):
+    _fake_page_env(monkeypatch, {"targets": {}})
+    out = T.page({"month": "2026-11", "dim": "channel", "dim_label": "Channel"})
+    assert out["has_target"] is False and out["kpis"] == [] and out["needs"][0]["item"] == "Monthly target"
+
+
+def test_target_inputs_payload_matches_portal_save(monkeypatch):
+    from app.routers import intel_period as RT
+    from app.services import _intel_rules as Rules
+    seen = {}
+
+    def fake_update(patch, who=None, note=None):
+        seen["patch"] = patch
+        clean = Rules.validate({"targets": patch["targets"]})    # the real validation
+        return clean
+    monkeypatch.setattr(RT.R, "update", fake_update)
+    monkeypatch.setattr(RT.R, "version", lambda: 7)
+    monkeypatch.setattr(RT.audit, "write", lambda *a, **k: None)
+    who = type("P", (), {"username": "ops"})()
+    full = {"month": "2026-11", "disb_amount": 600000, "ats": 5000, "af_to_disb_pct": 40, "signup_to_af_pct": 25}
+    res = RT.target_inputs(None, dict(full), who)
+    assert res["target"] == {"disb_amount": 600000.0, "ats": 5000.0, "af_to_disb_pct": 40.0, "signup_to_af_pct": 25.0}
+    assert seen["patch"]["targets"]["2026-11"]["coll_amount"] == 0          # blank collection → removed
+    # a blank input is sent as 0 (portal `+''`) → refused, never saved as a partial target
+    with pytest.raises(HTTPException) as e:
+        RT.target_inputs(None, {**full, "ats": ""}, who)
+    assert e.value.status_code == 400 and "positive" in e.value.detail
+
+
+def test_target_month_default_is_ist(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from app.routers import intel_period as RT
+    monkeypatch.setattr(RT, "now_ist", lambda: datetime(2026, 12, 1, 2, 0, tzinfo=timezone(timedelta(hours=5, minutes=30))))
+    assert RT._month_or_400(None) == "2026-12"
+    assert RT._month_or_400("2026-11-15") == "2026-11"
+    with pytest.raises(HTTPException) as e:
+        RT._month_or_400("2026-13")
+    assert e.value.status_code == 400
 
 
 # ── forecast maths ───────────────────────────────────────────────────────────
