@@ -41,6 +41,30 @@ _SQL_LIST = """
 """
 
 
+_SQL_BASE = """
+    SELECT id, id AS _id, ts, request_id, actor_username, actor_role, action, outcome, client_ip,
+           metadata::text AS metadata
+    FROM qcm.audit
+    WHERE (%(action_prefix)s IS NULL
+           OR action LIKE %(action_prefix)s || '%%')
+      AND (%(actor)s IS NULL
+           OR lower(actor_username) = lower(%(actor)s))
+      AND (%(outcome)s IS NULL OR outcome = %(outcome)s)
+      AND (%(since)s IS NULL OR ts >= %(since)s)
+"""
+
+
+def page(spec, req, *, action_prefix=None, actor=None, outcome=None, since=None) -> dict:
+    """One page of the audit log on the shared paging contract
+    (app/services/_paging.py), same filters as list_recent, with a total."""
+    from app.services import _paging as PG
+    try:
+        return PG.paged_query(_SQL_BASE, {"action_prefix": action_prefix, "actor": actor,
+                                          "outcome": outcome, "since": since}, spec, req)
+    except psycopg2.errors.UndefinedTable:
+        return PG.envelope([], 0, req)
+
+
 def list_recent(
     *,
     limit: int = 100,

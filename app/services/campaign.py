@@ -9,6 +9,7 @@ import datetime
 from collections import defaultdict
 
 from app.repositories import campaign as repo
+from app.services import _paging as PG
 
 
 ENTITIES = ("QCY", "Quick.Money P&L")
@@ -57,7 +58,37 @@ def _group(rows, key):
     return groups
 
 
-def summary(date_from, date_to, entity, segment) -> dict:
+LIST_SPEC = PG.TableSpec(
+    sortable={"date": "x.day", "entity": "x.entity", "account": "x.account", "name": "x.name",
+              "status": "x.status", "segment": "x.segment", "audience": "x.total", "sent": "x.sent",
+              "delivered": "x.delivered", "read": "x.read", "clicked": "x.clicked", "failed": "x.failed",
+              "cost": "x.cost"},
+    default_sort="date", default_dir="desc",
+    # the summary's order within a date: entity, name (repo: ORDER BY date DESC, entity, name);
+    # the id only makes it total
+    tiebreak="x.entity ASC, x.name ASC, x._id ASC",
+    search=("x.name", "x.account", "x.entity", "x.status"))
+
+
+def campaign_rows(rows) -> list[dict]:
+    """The summary's campaign-list row shape (date, entity, …, per-row KPIs)."""
+    out = []
+    for r in rows:
+        c = {"_id": r.get("_id"), "date": r["day"].isoformat(), "entity": r["entity"], "account": r["account"],
+             "name": r["name"], "status": r["status"], "segment": r["segment"], **_kpis([r])}
+        del c["campaigns"]
+        out.append(c)
+    return out
+
+
+def campaign_page(date_from, date_to, entity, segment, req) -> dict:
+    """Campaign list, one page, paged in the LeadOps database."""
+    out = repo.page_campaigns(ENTITIES, date_from, date_to, entity, segment, LIST_SPEC, req)
+    out["rows"] = campaign_rows(out["rows"])
+    return out
+
+
+def summary(date_from, date_to, entity, segment, include_campaigns: bool = True) -> dict:
     """KPIs, segment/entity/account breakdowns, daily trend, campaign list."""
     rows = repo.fetch_campaigns(ENTITIES, date_from, date_to)
 
@@ -83,20 +114,9 @@ def summary(date_from, date_to, entity, segment) -> dict:
         {"date": d.isoformat(), **_kpis(g)}
         for d, g in sorted(_group(scoped, "day").items())
     ]
-    campaigns = [
-        {
-            "date": r["day"].isoformat(),
-            "entity": r["entity"],
-            "account": r["account"],
-            "name": r["name"],
-            "status": r["status"],
-            "segment": r["segment"],
-            **_kpis([r]),
-        }
-        for r in scoped
-    ]
-    for c in campaigns:
-        del c["campaigns"]
+    # The full list stays available for existing callers; the page fetches it
+    # page by page from /campaign/list instead (include_campaigns=False).
+    campaigns = campaign_rows(scoped) if include_campaigns else None
 
     synced = max((r["updated_at"] for r in rows if r["updated_at"]), default=None)
     return {

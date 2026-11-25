@@ -141,3 +141,39 @@ def test_alloc_upload_missing_column():
     from app.repositories import intel_alloc as A
     with pytest.raises(ValueError):
         A.upload(b"loan_number,agent_name\nLN1,x\n", set())
+
+
+# ── paged record lists on the loan-book pages ───────────────────────────────
+
+def test_alloc_history_rows_keep_portal_order_and_page():
+    from app.services import _paging as PG, intel_alloc as AL
+    t = lambda d: datetime(2026, 11, d, 10)  # noqa: E731
+    A = [{"id": i, "loan_number": ln, "valid_from": t(d), "valid_to": None, "alloc_type": "Self",
+          "agency_name": None, "agent_name": "a", "bal_at_alloc": 100.0 * i, "resolved": i % 2 == 0,
+          "tat_days": None, "uploaded_by": "ops", "batch_id": "b"}
+         for i, (ln, d) in enumerate([("LN2", 3), ("LN1", 5), ("LN2", 1), ("LN3", 2), ("LN1", 9)])]
+    rows = AL._history_rows(A)
+    # portal: sorted by (loan_number, valid_from), shown reversed → loan desc, newest first
+    assert [(r["loan"], r["from"][:10]) for r in rows] == [
+        ("LN3", "2026-11-02"), ("LN2", "2026-11-03"), ("LN2", "2026-11-01"), ("LN1", "2026-11-09"), ("LN1", "2026-11-05")]
+    p1 = PG.paged_rows(rows, AL.HISTORY_SPEC, PG.PageReq(page=1, page_size=10))
+    assert p1["sort"] == "portal_order" and [r["_seq"] for r in p1["rows"]] == [0, 1, 2, 3, 4]
+    by_bal = PG.paged_rows(rows, AL.HISTORY_SPEC, PG.PageReq(page=1, page_size=10, sort="bal", dir="desc"))
+    assert [r["bal"] for r in by_bal["rows"]] == [400.0, 300.0, 200.0, 100.0, 0.0]
+    hit = PG.paged_rows(rows, AL.HISTORY_SPEC, PG.PageReq(q="ln2"))
+    assert hit["total"] == 2
+
+
+def test_npa_detail_rows_all_accounts_newest_first():
+    from app.services import _paging as PG, intel_npa as NP
+    base = dict(loan_number="LN", customer_id="C", lender="FINTREE FINANCE PRIVATE LIMITED", disbursed_at=datetime(2026, 9, 1),
+                due_at=datetime(2026, 10, 1), dpd=40, principal_amount=5000.0, repay_amount=5200.0, bal_at_npa=5200.0,
+                npa_payable=5100.0, npa_prin=5000.0, npa_int=100.0, npa_pen=0.0, npa_recovered=0.0, rec_prin=0.0,
+                rec_int=0.0, rec_pen=0.0, os_prin=5000.0, os_int=100.0, os_pen=0.0, channel="cready")
+    N = [dict(base, loan_id=f"L{i}", loan_number=f"LN{i}", npa_at=datetime(2026, 11, 1 + i)) for i in range(30)]
+    rep = [{"loan_id": "L29", "paid_at": datetime(2026, 11, 20), "amount": 500.0}]
+    rows = NP._detail_rows(N, rep)
+    assert len(rows) == 30                                     # no "latest 500" cap any more
+    assert rows[0]["loan"] == "LN29" and rows[0]["payments"].startswith("20-Nov-26 ₹500")
+    p2 = PG.paged_rows(rows, NP.DETAIL_SPEC, PG.PageReq(page=2, page_size=25))
+    assert [r["loan"] for r in p2["rows"]] == [f"LN{i}" for i in range(4, -1, -1)] and not p2["has_next"]

@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 
 from app.repositories import intel_alloc as repo
 from app.services import _intel_rules as R
+from app.services import _paging as PG
 from app.services._sql import intel as I
 from app.services import intel_book_common as B
 
@@ -20,14 +21,92 @@ _r, col, kpi, table = I.r, I.col, I.kpi, I.table
 _MAX = datetime.max
 
 
+# ── Upload log (paged in SQL) ────────────────────────────────────────────────
+LOG_ID = "upload_log"
+LOG_COLS = [col("uploaded_at", "When", "text"), col("kind", "What", "text"), col("month", "Month", "text"),
+            col("rows", "Rows"), col("uploaded_by", "By", "text"), col("note", "Result", "text")]
+LOG_SPEC = PG.TableSpec(
+    sortable={"uploaded_at": "x._id", "kind": "x.kind", "month": "x.month", "rows": "x.rows",
+              "uploaded_by": "x.uploaded_by"},
+    default_sort="uploaded_at", default_dir="desc", tiebreak="x._id",
+    search=("x.kind", "x.month", "x.uploaded_by", "x.note"))
+
+
+def log_page(f: dict, req: PG.PageReq) -> dict:
+    """qcm.intel_upload_log, newest first (portal: ORDER BY id DESC LIMIT 30)."""
+    base = ("SELECT id AS _id, to_char(uploaded_at, 'YYYY-MM-DD HH24:MI') AS uploaded_at, kind, month, "
+            "COALESCE(rows, 0)::int AS rows, uploaded_by, note FROM qcm.intel_upload_log")
+    try:
+        return PG.paged_query(base, {}, LOG_SPEC, req)
+    except Exception:  # noqa: BLE001 — table missing (migration 012 not applied) = nothing uploaded
+        return PG.envelope([], 0, req)
+
+
 def _alloc_log() -> dict:
-    lg = B.upload_log(30)
-    return table("Upload log", [col("uploaded_at", "When", "text"), col("kind", "What", "text"),
-                                col("month", "Month", "text"), col("rows", "Rows"), col("uploaded_by", "By", "text"),
-                                col("note", "Result", "text")],
-                 [{"uploaded_at": str(r["uploaded_at"])[:16], "kind": r["kind"], "month": r["month"],
-                   "rows": int(r["rows"] or 0), "uploaded_by": r["uploaded_by"], "note": r["note"]} for r in lg],
-                 empty="Nothing uploaded yet.")
+    return I.paged_table("Upload log", LOG_COLS, log_page({}, PG.PageReq()), LOG_ID, LOG_SPEC,
+                         empty="Nothing uploaded yet.")
+
+
+# ── Allocation history (server-side paged, computed list) ───────────────────
+HISTORY_ID = "alloc_history"
+HISTORY_COLS = [col("loan", "Loan", "text"), col("type", "Type", "text"), col("agency", "Agency", "text"),
+                col("agent", "Agent", "text"), col("from", "From", "text"), col("to", "Until", "text"),
+                col("bal", "Due at allocation ₹", "inr"), col("resolved", "Resolved", "text"),
+                col("tat", "TAT", "days"), col("by", "Uploaded by", "text"), col("batch", "Batch", "text")]
+HISTORY_SPEC = PG.TableSpec(
+    sortable={"portal_order": "_seq", "loan": "loan", "type": "type", "agency": "agency", "agent": "agent",
+              "from": "from", "to": "to", "bal": "bal", "resolved": "resolved", "tat": "tat", "by": "by",
+              "batch": "batch"},
+    default_sort="portal_order", default_dir="asc", tiebreak="_seq ASC",
+    search=("loan", "type", "agency", "agent", "by", "batch"))
+
+
+def _enrich(A: list[dict], L: list[dict], rep: list[dict]) -> list[dict]:
+    """Allocation rows on loans of the (filtered) book, with balance at
+    allocation, resolution and TAT (ops.py allocation logic)."""
+    Lk = {x["loan_number"]: x for x in L}
+    paid_by_loan: dict = {}
+    for p in rep:
+        paid_by_loan.setdefault(p["loan_id"], []).append(p)
+    AA = []
+    for a in A:
+        if a["loan_number"] not in Lk:
+            continue
+        a = dict(a, valid_from=B.naive(a["valid_from"]), valid_to=B.naive(a["valid_to"]))
+        x = Lk[a["loan_number"]]
+        before = sum(p["amount"] for p in paid_by_loan.get(x["loan_id"], []) if p["paid_at"] < a["valid_from"])
+        a["bal_at_alloc"] = max(0.0, float(x["repay_amount"]) - float(before))
+        a["fully_paid_at"] = x["fully_paid_at"]
+        end = a["valid_to"] or _MAX
+        fp = a["fully_paid_at"]
+        a["resolved"] = fp is not None and fp >= a["valid_from"] and fp < end
+        a["tat_days"] = (fp - a["valid_from"]).total_seconds() / 86400 if a["resolved"] else None
+        a["team"] = "Internal team" if a["alloc_type"] == "Self" else "External agency"
+        AA.append(a)
+    return AA
+
+
+def _history_rows(A: list[dict]) -> list[dict]:
+    """Every allocation row in the portal's display order: sorted by
+    (loan_number, valid_from) and shown reversed (loan number desc, newest
+    first). `_seq` = position in that order (default sort / tiebreak)."""
+    hist = sorted(A, key=lambda a: (a["loan_number"], a["valid_from"]))[::-1]
+    return I.clean([{"_id": a["id"], "_seq": i, "loan": a["loan_number"], "type": a["alloc_type"],
+                     "agency": a["agency_name"], "agent": a["agent_name"], "from": a["valid_from"],
+                     "to": a["valid_to"], "bal": a["bal_at_alloc"], "resolved": "Yes" if a["resolved"] else "No",
+                     "tat": a["tat_days"], "by": a["uploaded_by"], "batch": a["batch_id"]}
+                    for i, a in enumerate(hist)])
+
+
+def history_page(f: dict, req: PG.PageReq) -> dict:
+    from app.services import intel_tables
+
+    def build():
+        rules = R.current()
+        L = B.loans(f, int(rules.get("npa_days") or 90))
+        rep = B.payments([x["loan_id"] for x in L])
+        return _history_rows(_enrich(repo.allocations(), L, rep))
+    return PG.paged_rows(intel_tables.cached_rows("alloc", HISTORY_ID, f, build), HISTORY_SPEC, req)
 
 
 def needs(A: list) -> list[dict]:
@@ -92,26 +171,7 @@ def page(f: dict) -> dict:
                   empty="No allocations uploaded yet. Download the format (or the unmapped cases), fill allocation_type "
                         "(Self / Agency / Unassign), agency_name and agent_name, and upload it."),
             _alloc_log()]}
-    Lk = {x["loan_number"]: x for x in L}
-    paid_by_loan: dict = {}
-    for p in rep:
-        paid_by_loan.setdefault(p["loan_id"], []).append(p)
-    AA = []
-    for a in A:
-        if a["loan_number"] not in Lk:
-            continue
-        a = dict(a, valid_from=B.naive(a["valid_from"]), valid_to=B.naive(a["valid_to"]))
-        x = Lk[a["loan_number"]]
-        before = sum(p["amount"] for p in paid_by_loan.get(x["loan_id"], []) if p["paid_at"] < a["valid_from"])
-        a["bal_at_alloc"] = max(0.0, float(x["repay_amount"]) - float(before))
-        a["fully_paid_at"] = x["fully_paid_at"]
-        end = a["valid_to"] or _MAX
-        fp = a["fully_paid_at"]
-        a["resolved"] = fp is not None and fp >= a["valid_from"] and fp < end
-        a["tat_days"] = (fp - a["valid_from"]).total_seconds() / 86400 if a["resolved"] else None
-        a["team"] = "Internal team" if a["alloc_type"] == "Self" else "External agency"
-        AA.append(a)
-    A = AA
+    A = _enrich(A, L, rep)
     # collections credited to whoever held the case on the payment date
     by_ln: dict = {}
     for a in A:
@@ -164,11 +224,7 @@ def page(f: dict) -> dict:
                            "active": sum(1 for a in g if a["valid_to"] is None), "alloc_amt": B.ssum(g, "bal_at_alloc"),
                            "resolved": nres, "res_pct": _r(nres, len(g)), "collected": B.ssum(p_, "amount"),
                            "tat": mean([a["tat_days"] for a in g if a["resolved"]])})
-    hist = sorted(A, key=lambda a: (a["loan_number"], a["valid_from"]))[-1000:]
-    hist_rows = [{"loan": a["loan_number"], "type": a["alloc_type"], "agency": a["agency_name"], "agent": a["agent_name"],
-                  "from": a["valid_from"], "to": a["valid_to"], "bal": a["bal_at_alloc"],
-                  "resolved": "Yes" if a["resolved"] else "No", "tat": a["tat_days"], "by": a["uploaded_by"],
-                  "batch": a["batch_id"]} for a in hist]
+    hist_first = PG.paged_rows(_history_rows(A), HISTORY_SPEC, PG.PageReq())
 
     def tc(tag, nm):
         return [col(f"{tag}_alloc", f"{nm}: cases allocated"), col(f"{tag}_alloc_amt", f"{nm}: amount allocated ₹", "inr"),
@@ -193,10 +249,7 @@ def page(f: dict) -> dict:
                        col("resolved", "Resolved"), col("res_pct", "Resolution %", "pct"),
                        col("collected", "Collected ₹", "inr"), col("tat", "Avg TAT", "days")],
                       sorted(agent_rows, key=lambda r: -r["cases"])),
-                table(f"Allocation history (latest {len(hist_rows)})",
-                      [col("loan", "Loan", "text"), col("type", "Type", "text"), col("agency", "Agency", "text"),
-                       col("agent", "Agent", "text"), col("from", "From", "text"), col("to", "Until", "text"),
-                       col("bal", "Due at allocation ₹", "inr"), col("resolved", "Resolved", "text"),
-                       col("tat", "TAT", "days"), col("by", "Uploaded by", "text"), col("batch", "Batch", "text")],
-                      hist_rows[::-1]),
+                I.paged_table("Allocation history", HISTORY_COLS, hist_first, HISTORY_ID, HISTORY_SPEC,
+                              note="Every allocation row, in the portal's order (loan number, newest first). "
+                                   "Sort any column; page or scroll."),
                 _alloc_log()]}

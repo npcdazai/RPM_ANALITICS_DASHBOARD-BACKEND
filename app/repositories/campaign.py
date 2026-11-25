@@ -9,8 +9,9 @@ from app.core.leadops import leadops_query
 
 
 # `%%` because the query is run with parameters (psycopg2 placeholder escaping).
-_CAMPAIGNS_SQL = """
-    SELECT "date"::date                       AS day,
+_BASE_SQL = """
+    SELECT id                                 AS _id,
+           "date"::date                       AS day,
            entity, account, name, status,
            COALESCE(total, 0)                 AS total,
            COALESCE(sent, 0)                  AS sent,
@@ -35,10 +36,21 @@ _CAMPAIGNS_SQL = """
        AND "date" ~ '^\\d{4}-\\d{2}-\\d{2}$'
        AND (%(df)s::date IS NULL OR "date"::date >= %(df)s::date)
        AND (%(dt)s::date IS NULL OR "date"::date <= %(dt)s::date)
-     ORDER BY "date"::date DESC, entity, name
 """
+_CAMPAIGNS_SQL = _BASE_SQL + '     ORDER BY "date"::date DESC, entity, name\n'
 
 
 def fetch_campaigns(entities: tuple, date_from, date_to) -> list[dict]:
     return leadops_query(_CAMPAIGNS_SQL,
                          {"entities": entities, "df": date_from, "dt": date_to})
+
+
+def page_campaigns(entities: tuple, date_from, date_to, entity, segment, spec, req) -> dict:
+    """One page of the campaign list, paged in the LeadOps database
+    (app/services/_paging.py). entity / segment filters as in the summary."""
+    from app.services import _paging as PG
+    base = (f"SELECT * FROM ({_BASE_SQL}) c "
+            "WHERE (%(ent)s::text IS NULL OR c.entity = %(ent)s) "
+            "AND (%(seg)s::text IS NULL OR c.segment = %(seg)s)")
+    return PG.paged_query(base, {"entities": entities, "df": date_from, "dt": date_to,
+                                 "ent": entity, "seg": segment}, spec, req, run=leadops_query)

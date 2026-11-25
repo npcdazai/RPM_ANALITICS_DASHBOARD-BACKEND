@@ -9,10 +9,33 @@ from __future__ import annotations
 from app.core.database import run_query
 from app.repositories import intel_expenses as exp_repo
 from app.services import _intel_rules as R
+from app.services import _paging as PG
 from app.services._sql import intel as I
 from app.services import intel_book_common as B
 
 col, kpi, table, clean, inr = I.col, I.kpi, I.table, I.clean, I.inr
+
+# ── Manual expenses table (paged in SQL) ─────────────────────────────────────
+EXPENSES_ID = "expenses"
+EXPENSES_COLS = [col("day", "Date", "text"), col("category", "Category", "text"),
+                 col("description", "Description", "text"), col("amount", "Amount ₹", "inr"),
+                 col("created_by", "Added by", "text"), col("id", "ID")]
+EXPENSES_SPEC = PG.TableSpec(
+    sortable={"day": "x.day", "category": "x.category", "amount": "x.amount", "created_by": "x.created_by",
+              "id": "x.id"},
+    default_sort="day", default_dir="desc", tiebreak="x.id",          # portal: ORDER BY day DESC, id DESC
+    search=("x.category", "x.description", "x.created_by"))
+
+
+def expenses_page(f: dict, req: PG.PageReq) -> dict:
+    base = ("SELECT id, id AS _id, day, category, description, amount::float8 AS amount, created_by "
+            "FROM qcm.intel_expenses WHERE day BETWEEN %(a)s::date AND %(b)s::date")
+    try:
+        out = PG.paged_query(base, {"a": f["d0"], "b": f["d1"]}, EXPENSES_SPEC, req, run=run_query)
+    except Exception:  # noqa: BLE001 — table missing = no expenses (as exp_repo.expenses)
+        return PG.envelope([], 0, req)
+    out["rows"] = [dict(r, day=str(r["day"]), id=int(r["id"])) for r in out["rows"]]
+    return out
 
 
 # ── GST & net revenue (metrics.py:788-827) ───────────────────────────────────
@@ -307,12 +330,9 @@ def page(f: dict) -> dict:
             {"line": "Open commission receivable (all history)", "amount": cash["open_com"]}],
               note="No settlement files are connected yet: commission and payout dates = event + settle days from "
                    "Commercial rules. Not a bank balance."),
-        table("Manual expenses (entered on this page)",
-              [col("day", "Date", "text"), col("category", "Category", "text"), col("description", "Description", "text"),
-               col("amount", "Amount ₹", "inr"), col("created_by", "Added by", "text"), col("id", "ID")],
-              [{"day": str(e["day"]), "category": e["category"], "description": e["description"],
-                "amount": float(e["amount"]), "created_by": e["created_by"], "id": int(e["id"])} for e in ex],
-              empty="No manual expenses in this period. Add salaries, rent, tools, marketing etc. with the form above.",
-              expenses=True),
+        I.paged_table("Manual expenses (entered on this page)", EXPENSES_COLS, expenses_page(f, PG.PageReq()),
+                      EXPENSES_ID, EXPENSES_SPEC,
+                      empty="No manual expenses in this period. Add salaries, rent, tools, marketing etc. with the form above.",
+                      expenses=True),
     ]
     return {"kpis": kpis, "sections": sections, "needs": needs(rules, ex_tot, ch)}

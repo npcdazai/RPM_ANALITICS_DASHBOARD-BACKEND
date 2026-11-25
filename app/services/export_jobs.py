@@ -149,7 +149,13 @@ def write_xlsx(page: str, f: dict, d: dict, path: Path) -> None:
         w.write(0, 0, s.get("title", ""), ttl)
         for c_, (_, label, _) in enumerate(cols):
             w.write(2, c_, label, hdr)
-        rows = list(s.get("rows") or []) + ([s["total"]] if s.get("total") else [])
+        if (s.get("paging") or {}).get("id"):
+            # Paged record list: the page payload holds page 1 only — export every
+            # row, fetched from the database 100 at a time in the table's order.
+            from app.services import intel_tables
+            rows = list(intel_tables.all_rows(page, s["paging"]["id"], f))
+        else:
+            rows = list(s.get("rows") or []) + ([s["total"]] if s.get("total") else [])
         for r_, row in enumerate(rows):
             is_total = bool(s.get("total")) and r_ == len(rows) - 1 or bool(row.get("total") is True)
             for c_, (key, _, fmt) in enumerate(cols):

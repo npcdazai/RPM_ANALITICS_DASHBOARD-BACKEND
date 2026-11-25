@@ -20,6 +20,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 
 from app.core.database import run_query
+from app.services import _paging as PG
 from app.services._sql import intel as I
 
 NUMS = ["cost", "delivered", "clicked", "applications", "af_paid", "af_amount", "disbursed",
@@ -108,6 +109,40 @@ def _unit(r: dict) -> dict:
     return r
 
 
+# ── "Every campaign" (paged in SQL) ──────────────────────────────────────────
+# One row per campaign sent in the period, highest cost first. The portal's
+# list (Python, stable sort by -cost over send_day, ord) is reproduced in SQL;
+# per-row unit metrics (_unit) are computed on the page's rows only. The total
+# row stays the whole period's total.
+CAMPAIGNS_ID = "campaigns"
+CAMPAIGNS_SPEC = PG.TableSpec(
+    sortable={"cost": "x.cost", "date": "x.date", "label": "x.label", "type": "x.type",
+              "delivered": "x.delivered", "clicked": "x.clicked", "applications": "x.applications",
+              "af_paid": "x.af_paid", "af_amount": "x.af_amount", "disbursed": "x.disbursed",
+              "disbursed_amount": "x.disbursed_amount", "rejected": "x.rejected"},
+    default_sort="cost", default_dir="desc", tiebreak="x._ord ASC",
+    search=("x.label", "x.type", "x.family"))
+
+
+def campaigns_page(f: dict, req: PG.PageReq) -> dict:
+    nums = ", ".join(f"COALESCE({c}, 0)::float8 AS {c}" for c in NUMS)
+    base = (f"SELECT campaign_id::text AS _id, campaign_name AS label, send_day::text AS date, "
+            f"campaign_type AS type, family, 1 AS n, {nums}, "
+            f"ROW_NUMBER() OVER (ORDER BY send_day, ord) AS _ord "
+            f"FROM analytics.campaign_funnel WHERE send_day BETWEEN %(d0)s::date AND %(d1)s::date")
+    out = PG.paged_query(base, {"d0": f["d0"], "d1": f["d1"]}, CAMPAIGNS_SPEC, req, run=run_query)
+    out["rows"] = I.clean([_unit({k: v for k, v in r.items() if k not in ("family", "_ord")})
+                           for r in out["rows"]])
+    return out
+
+
+def _campaigns_first(camp: list[dict]) -> dict:
+    """Page 1 (default sort) from the list page() already built — same rows
+    and order as campaigns_page, without a second query."""
+    req = PG.PageReq(sort=CAMPAIGNS_SPEC.default_sort, dir=CAMPAIGNS_SPEC.default_dir)
+    return PG.envelope(I.clean(camp[:req.limit]), len(camp), req)
+
+
 def _agg_rows(rows: list[dict], label: str) -> dict:
     return _unit({"label": label, "n": len(rows), **{c: float(sum(x[c] for x in rows)) for c in NUMS}})
 
@@ -189,7 +224,8 @@ def page(f: dict) -> dict:
     day = _grouped(df, lambda r: r["send_day"], lambda d: d.strftime("%Y-%m-%d (%a)"), desc=True)
     ctype = sorted(_grouped(df, lambda r: r["campaign_type"] or "Lead", str), key=lambda r: -r["cost"])
     fam = sorted(_grouped(df, lambda r: r["family"] or "—", str), key=lambda r: -r["cost"])
-    camp = sorted((_unit({"label": r["campaign_name"], "date": r["send_day"].isoformat(), "type": r["campaign_type"],
+    camp = sorted((_unit({"_id": str(r["campaign_id"]), "label": r["campaign_name"],
+                          "date": r["send_day"].isoformat(), "type": r["campaign_type"],
                           "n": 1, **{c: float(r[c]) for c in NUMS}}) for r in df), key=lambda r: -r["cost"])
 
     # split of the selection by lender and by channel (cost shared by application share)
@@ -247,7 +283,8 @@ def page(f: dict) -> dict:
                    "per application is high and App→AF is left blank."),
             T("By send date (latest first)", I.col("label", "Send date", "text"), day),
             T("By campaign family (highest cost first)", I.col("label", "Family", "text"), fam),
-            I.table("Every campaign (highest cost first)", camp_cols, camp, total=total_row)]
+            I.paged_table("Every campaign (highest cost first)", camp_cols, _campaigns_first(camp),
+                          CAMPAIGNS_ID, CAMPAIGNS_SPEC, total=total_row)]
     if st.get("error"):
         secs.insert(0, I.table("Refresh problem", [I.col("e", "Error", "text")], [{"e": st["error"]}],
                                note="Showing the last good data."))

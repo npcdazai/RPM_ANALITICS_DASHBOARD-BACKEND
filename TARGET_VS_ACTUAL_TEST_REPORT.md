@@ -177,9 +177,11 @@ were rebuilt with the new SQL and compared with the rows the old code stored. Al
 identical** (timestamps compared as instants). The old plan can't finish in time, so this is the proof
 of equivalence.
 
-**Frontend.** `eslint` clean and `vite build` succeeds for the changed files. `npm test` (vitest 5.0.5) cannot
-start any test file on this machine (Node v26.11.1; every suite, including untouched ones, fails with
-"Cannot read properties of undefined (reading 'config')"). This is pre-existing and not caused by these changes.
+**Frontend.** `eslint` clean and `vite build` succeeds for the changed files. `npm test` (vitest 5.0.5,
+Node v26.11.1) is unreliable here: whole-suite runs fail before any test with "Cannot read properties of
+undefined (reading 'config')". Run one file at a time, all 9 files passed (46 tests, including the new
+`targetTemplateName` tests) until ~13:36. After that every run failed the same way, untouched files
+included. Not caused by these changes; see PAGINATION_INFINITE_SCROLL_REPORT.md §8.
 
 **HTTP re-run** after the shape change: 40 / 40 passed. **Unit tests**: 157 passed, 87 skipped.
 
@@ -191,7 +193,7 @@ start any test file on this machine (Node v26.11.1; every suite, including untou
 | Overdue loans leave historical disbursal counts | both (reference definition) | not changed; needs a business decision |
 | `journey_facts` stale since 24-Nov 18:17 (incremental pass timed out) | rollup worker | **code fixed** (`prefilter`); the worker must be redeployed and run (`python -m app.workers.rollup once`, then the usual `run` loop). Not run from here: it writes to the shared `analytics` schema |
 | Other rollup sources report "not backfilled" | rollup worker | separate from this page (it reads only `journey_facts`) |
-| vitest cannot start on Node 26 | frontend tooling | pre-existing |
+| vitest unreliable (Node 26 / vitest 5.0.5) | frontend tooling | pre-existing |
 | Free-text upload dates in unusual formats may parse differently | D9 | documented; the downloaded format and Excel dates are identical |
 
 Validation scripts (fixture generator, both runners, comparator, live runners, HTTP test, benchmark) were run

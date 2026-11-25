@@ -486,3 +486,58 @@ def _lookup_as_out(group_id: int) -> GroupOut:
                 user_count=r["user_count"],
             )
     raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "post-write lookup failed")
+
+
+# ── Paged lists (shared contract: app/services/_paging.py) ───────────────────
+# The list endpoints above keep returning bare lists for existing callers;
+# the admin pages read these paged variants.
+
+from app.services import _paging as PG  # noqa: E402
+
+_USERS_SPEC = PG.TableSpec(
+    sortable={"username": "x.username", "role": "x.role", "group_name": "x.group_name",
+              "disabled": "x.disabled", "created_at": "x.created_at", "last_login_at": "x.last_login_at"},
+    default_sort="username", default_dir="asc", tiebreak="x._id",
+    search=("x.username", "x.role", "x.group_name"))
+
+_AUDIT_SPEC = PG.TableSpec(
+    sortable={"ts": "x.ts", "action": "x.action", "actor_username": "x.actor_username",
+              "outcome": "x.outcome", "client_ip": "x.client_ip"},
+    default_sort="ts", default_dir="desc", tiebreak="x._id",          # list_recent: ts DESC, id DESC
+    search=("x.action", "x.actor_username", "x.outcome", "x.client_ip", "x.metadata"))
+
+
+@router.get("/users/page", dependencies=_SUPERADMIN)
+def page_users(request: Request):
+    """Users, one page: page, page_size (10|25|50|100), sort, dir, q.
+    → {rows:[{id, username, role, group_id, group_name, disabled, …}], total, page, …}"""
+    out = groups_repo.page_users(_USERS_SPEC, PG.parse(request.query_params, _USERS_SPEC))
+    out["rows"] = [{k: (v.isoformat() if hasattr(v, "isoformat") else v) for k, v in r.items()}
+                   for r in out["rows"]]
+    return out
+
+
+@router.get("/audit/page", dependencies=_SUPERADMIN)
+def page_audit(request: Request, action_prefix: Optional[str] = None, actor: Optional[str] = None,
+               outcome: Optional[str] = None, since: Optional[str] = None):
+    """Audit log, one page, with a total. Filters as /audit; paging contract as
+    the other tables (page, page_size, sort, dir, q)."""
+    import json as _json
+    out = audit_repo.page(_AUDIT_SPEC, PG.parse(request.query_params, _AUDIT_SPEC),
+                          action_prefix=action_prefix or None, actor=actor or None,
+                          outcome=outcome or None, since=since or None)
+    rows = []
+    for r in out["rows"]:
+        md = r.get("metadata")
+        if isinstance(md, str):
+            try:
+                md = _json.loads(md)
+            except ValueError:
+                md = None
+        rows.append({"id": r["id"], "_id": r["_id"],
+                     "ts": r["ts"].isoformat() if hasattr(r["ts"], "isoformat") else str(r["ts"]),
+                     "actor_username": r.get("actor_username"), "actor_role": r.get("actor_role"),
+                     "action": r["action"], "outcome": r["outcome"], "client_ip": r.get("client_ip"),
+                     "metadata": md})
+    out["rows"] = rows
+    return out

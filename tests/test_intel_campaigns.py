@@ -70,6 +70,12 @@ def test_page_groups_and_slices(monkeypatch):
     assert titles[1] == "By month" and "By campaign type" in titles
     ctype = next(s for s in out["sections"] if s["title"] == "By campaign type")
     assert [r["label"] for r in ctype["rows"]] == ["Lead"] and ctype["rows"][0]["n"] == 2
+    # "Every campaign" is a paged record list: page 1 embedded, highest cost first, period total kept
+    every = next(s for s in out["sections"] if s["title"].startswith("Every campaign"))
+    assert every["paging"]["id"] == "campaigns" and every["paging"]["total"] == 2
+    assert every["paging"]["sort"] == "cost" and every["paging"]["dir"] == "desc"
+    assert [r["_id"] for r in every["rows"]] == ["c1", "c2"] and every["rows"][0]["cpa"] == 25.0
+    assert every["total"]["cost"] == 150.0
     out = C.page(dict(base, channel="cready"))
     kp = {k["label"]: k["value"] for k in out["kpis"]}
     # one of c1's four applications is in the slice → a quarter of its cost; c2 has no apps / AF → 0

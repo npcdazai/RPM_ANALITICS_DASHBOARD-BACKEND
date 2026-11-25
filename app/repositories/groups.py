@@ -81,6 +81,20 @@ _SQL_LIST_USERS = """
 """
 
 
+_SQL_USERS_BASE = """
+    SELECT u.id, u.id AS _id, u.username, u.role, u.group_id, g.name AS group_name,
+           (u.disabled_at IS NOT NULL) AS disabled, u.created_at, u.last_login_at
+    FROM qcm.app_users u
+    LEFT JOIN qcm.groups g ON g.id = u.group_id
+"""
+
+
+def page_users(spec, req) -> dict:
+    """One page of users on the shared paging contract (app/services/_paging.py)."""
+    from app.services import _paging as PG
+    return PG.paged_query(_SQL_USERS_BASE, {}, spec, req)
+
+
 def fetch_permissions_for_username(username: str) -> set[str]:
     """Return the set of permission keys the user's group grants. Empty set
     on any of: user missing, user with no group, group with no permissions,

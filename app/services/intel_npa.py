@@ -8,12 +8,74 @@ from __future__ import annotations
 from datetime import timedelta
 
 from app.services import _intel_rules as R
+from app.services import _paging as PG
 from app.services._sql import intel as I
 from app.services import intel_book_common as B
 
 _r, col, kpi, table = I.r, I.col, I.kpi, I.table
 
 _KEYF = {"daily": "%Y-%m-%d", "monthly": "%Y-%m", "yearly": "%Y"}
+
+
+# ── NPA accounts detail (server-side paged) ─────────────────────────────────
+# Every row is computed from the loan-book ledger (DPD, NPA date, recovery
+# split) in Python — the portal's logic — so the list is paged server-side
+# from the computed, cached list (app/services/_paging.paged_rows), not in SQL.
+# The portal capped it at `limit` (default 500); paging shows every account.
+
+DETAIL_ID = "npa_accounts"
+DETAIL_COLS = [col("loan", "Loan", "text"), col("customer", "Customer", "text"), col("lender", "Lender", "text"),
+               col("channel", "Channel", "text"), col("disbursed", "Disbursed", "text"), col("due", "EMI date", "text"),
+               col("npa_on", "NPA on", "text"), col("dpd", "DPD"), col("loan_amt", "Loan ₹", "inr"),
+               col("repay", "Repayment due ₹", "inr"), col("paid_before", "Paid before NPA ₹", "inr"),
+               col("payable", "Payable to lender ₹", "inr"), col("npa_prin", "…principal", "inr"),
+               col("npa_int", "…interest", "inr"), col("npa_pen", "Penal due", "inr"),
+               col("recovered", "Recovered ₹", "inr"), col("rec_prin", "Rec. principal", "inr"),
+               col("rec_int", "Rec. interest", "inr"), col("rec_pen", "Rec. penal", "inr"),
+               col("os_prin", "O/s principal", "inr"), col("os_int", "O/s interest", "inr"),
+               col("os_pen", "O/s penal", "inr"), col("net", "Net loss ₹", "inr"),
+               col("payments", "Repayment history", "text")]
+_NUM = ("dpd", "loan_amt", "repay", "paid_before", "payable", "npa_prin", "npa_int", "npa_pen", "recovered",
+        "rec_prin", "rec_int", "rec_pen", "os_prin", "os_int", "os_pen", "net")
+DETAIL_SPEC = PG.TableSpec(
+    sortable={**{k: k for k in ("npa_on", "disbursed", "due", "loan", "customer", "lender", "channel")},
+              **{k: k for k in _NUM}},
+    default_sort="npa_on", default_dir="desc", tiebreak="_seq ASC",
+    search=("loan", "customer", "lender", "channel"))
+
+
+def _detail_rows(N: list[dict], rep: list[dict]) -> list[dict]:
+    """Every NPA account, newest NPA first (portal order), cleaned (JSON-safe).
+    `_seq` = position in that order (stable tiebreak / row id)."""
+    det = sorted(N, key=lambda x: x["npa_at"], reverse=True)
+    det_ids = {x["loan_id"] for x in det}
+    pays: dict = {}
+    for p in rep:
+        if p["loan_id"] in det_ids:
+            pays.setdefault(p["loan_id"], []).append(f"{p['paid_at']:%d-%b-%y} ₹{p['amount']:,.0f}")
+    rows = [{"_id": x["loan_id"], "_seq": i, "loan": x["loan_number"], "customer": x["customer_id"],
+             "lender": I.lender_name(x["lender"]),
+             "disbursed": x["disbursed_at"], "due": x["due_at"], "npa_on": x["npa_at"], "dpd": x["dpd"],
+             "loan_amt": x["principal_amount"], "repay": x["repay_amount"],
+             "paid_before": x["repay_amount"] - x["bal_at_npa"], "payable": x["npa_payable"],
+             "npa_prin": x["npa_prin"], "npa_int": x["npa_int"], "npa_pen": x["npa_pen"],
+             "recovered": x["npa_recovered"], "rec_prin": x["rec_prin"], "rec_int": x["rec_int"],
+             "rec_pen": x["rec_pen"], "os_prin": x["os_prin"], "os_int": x["os_int"], "os_pen": x["os_pen"],
+             "net": x["npa_payable"] - x["npa_recovered"],
+             "payments": "; ".join(pays[x["loan_id"]]) if x["loan_id"] in pays else "—", "channel": x["channel"]}
+            for i, x in enumerate(det)]
+    return I.clean(rows)
+
+
+def detail_page(f: dict, req: PG.PageReq) -> dict:
+    from app.services import intel_tables
+
+    def build():
+        rules = R.current()
+        L = B.loans(f, B.npa_days_of(f, rules))
+        N = [x for x in L if x["is_npa"]]
+        return _detail_rows(N, B.payments([x["loan_id"] for x in N]))
+    return PG.paged_rows(intel_tables.cached_rows("npa", DETAIL_ID, f, build), DETAIL_SPEC, req)
 
 
 def needs(kpis) -> list[dict]:
@@ -66,22 +128,8 @@ def page(f: dict) -> dict:
                      "book": B.ssum(disb, "principal_amount"),
                      "npa_book_pct": _r(B.ssum(g, "principal_amount"), B.ssum(disb, "principal_amount"))})
     soon = [x for x in L if x["balance"] > 0.5 and x["npa_at"] > now and x["due_at"] < now]
-    det = sorted(N, key=lambda x: x["npa_at"], reverse=True)[: int(f.get("limit") or 500)]
-    det_ids = {x["loan_id"] for x in det}
-    pays: dict = {}
-    for p in rep:
-        if p["loan_id"] in det_ids:
-            pays.setdefault(p["loan_id"], []).append(f"{p['paid_at']:%d-%b-%y} ₹{p['amount']:,.0f}")
-    detail = [{"loan": x["loan_number"], "customer": x["customer_id"], "lender": I.lender_name(x["lender"]),
-               "disbursed": x["disbursed_at"], "due": x["due_at"], "npa_on": x["npa_at"], "dpd": x["dpd"],
-               "loan_amt": x["principal_amount"], "repay": x["repay_amount"],
-               "paid_before": x["repay_amount"] - x["bal_at_npa"], "payable": x["npa_payable"],
-               "npa_prin": x["npa_prin"], "npa_int": x["npa_int"], "npa_pen": x["npa_pen"],
-               "recovered": x["npa_recovered"], "rec_prin": x["rec_prin"], "rec_int": x["rec_int"],
-               "rec_pen": x["rec_pen"], "os_prin": x["os_prin"], "os_int": x["os_int"], "os_pen": x["os_pen"],
-               "net": x["npa_payable"] - x["npa_recovered"],
-               "payments": "; ".join(pays[x["loan_id"]]) if x["loan_id"] in pays else "—", "channel": x["channel"]}
-              for x in det]
+    detail_all = _detail_rows(N, rep)
+    first = PG.paged_rows(detail_all, DETAIL_SPEC, PG.PageReq())
     first_due = min((x["due_at"] for x in L), default=None)
     kpis = [kpi(f"NPA accounts ({npa_days}+ days past due)", len(N),
                 note=f"{_r(len(N), len(L)) or 0:.2f}% of {len(L):,} disbursed loans", group="NPA"),
@@ -126,17 +174,8 @@ def page(f: dict) -> dict:
                col("os_int", "O/s interest ₹", "inr"), col("os_pen", "O/s penal ₹", "inr"),
                col("os_total", "O/s total ₹", "inr"), col("net_loss", "Net loss ₹", "inr"),
                col("npa_book_pct", "NPA % of disbursed ₹", "pct")], by_l),
-        table(f"NPA accounts — detail with repayments (latest {len(detail)})",
-              [col("loan", "Loan", "text"), col("customer", "Customer", "text"), col("lender", "Lender", "text"),
-               col("channel", "Channel", "text"), col("disbursed", "Disbursed", "text"), col("due", "EMI date", "text"),
-               col("npa_on", "NPA on", "text"), col("dpd", "DPD"), col("loan_amt", "Loan ₹", "inr"),
-               col("repay", "Repayment due ₹", "inr"), col("paid_before", "Paid before NPA ₹", "inr"),
-               col("payable", "Payable to lender ₹", "inr"), col("npa_prin", "…principal", "inr"),
-               col("npa_int", "…interest", "inr"), col("npa_pen", "Penal due", "inr"),
-               col("recovered", "Recovered ₹", "inr"), col("rec_prin", "Rec. principal", "inr"),
-               col("rec_int", "Rec. interest", "inr"), col("rec_pen", "Rec. penal", "inr"),
-               col("os_prin", "O/s principal", "inr"), col("os_int", "O/s interest", "inr"),
-               col("os_pen", "O/s penal", "inr"), col("net", "Net loss ₹", "inr"),
-               col("payments", "Repayment history", "text")], detail, empty="No NPA accounts yet."),
+        I.paged_table("NPA accounts — detail with repayments", DETAIL_COLS, first, DETAIL_ID, DETAIL_SPEC,
+                      empty="No NPA accounts yet.",
+                      note="All NPA accounts, newest NPA date first — page or scroll."),
     ]
     return {"npa_days": npa_days, "grain": grain, "kpis": kpis, "sections": sections, "needs": needs(kpis)}

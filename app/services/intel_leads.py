@@ -24,6 +24,7 @@ import re
 
 from app.core.database import run_query, stream_query
 from app.services import _intel_rules as R
+from app.services import _paging as PG
 from app.services._sql import intel as I
 from app.services._sql.journeys import phone_hash_expr
 
@@ -76,7 +77,58 @@ def _phones(user_ids: list[str]) -> dict:
     return {r["user_id"]: r["phone_number"] for r in rows}
 
 
+# ── Journeys table on the shared paging contract (app/services/_paging.py) ──
+TABLE_ID = "journeys"
+TABLE_COLS = [I.col("customer_id", "Customer", "text"), I.col("application_id", "Application", "text"),
+              I.col("phone", "Mobile", "text"), I.col("signup_at", "Signup", "text"),
+              I.col("channel", "Channel", "text"), I.col("campaign_family", "Campaign family", "text"),
+              I.col("lender", "Lender", "text"), I.col("current_step", "Stage", "text"),
+              I.col("af_at", "AF paid", "text"), I.col("af_amount", "AF ₹", "inr"),
+              I.col("partner_share", "Partner share ₹", "inr"), I.col("submitted_at", "Sent", "text"),
+              I.col("lender_decision", "Decision", "text"), I.col("disbursed_at", "Disbursed", "text"),
+              I.col("principal_amount", "Loan ₹", "inr"), I.col("qm_commission", "QM commission ₹", "inr"),
+              I.col("state", "State", "text")]
+# Search is the page's own `q` (customer, application, channel, family, state,
+# loan number, stage, exact phone) — applied inside the base query, so the
+# spec declares no extra search columns.
+TABLE_SPEC = PG.TableSpec(
+    sortable={c: f"x.{c}" for c in ("signup_at", "af_at", "submitted_at", "disbursed_at", "af_amount",
+                                     "principal_amount", "partner_share", "qm_commission", "customer_id",
+                                     "application_id", "channel", "campaign_family", "lender", "current_step",
+                                     "lender_decision", "state")},
+    default_sort="signup_at", default_dir="desc", tiebreak="x._id")   # keyset order: signup desc, journey desc
+
+
+def table_page(f: dict, req: PG.PageReq) -> dict:
+    rules = R.current()
+    f = dict(f, q=req.q)
+    b = I.Binder(I.base_params(f))
+    cte = I.enriched_cte(f, rules, b, where=_scope(f, b, f["basis"]))
+    sel = ", ".join(c if c != "disbursed_at" else "CASE WHEN disbursed THEN disbursed_at END AS disbursed_at"
+                    for c in PAGE_COLS)
+    base = f"WITH {cte} SELECT {sel}, journey_id AS _id, user_id FROM _e"
+    out = PG.paged_query(base, b.params, TABLE_SPEC, req, run=run_query)
+    phones = _phones([r["user_id"] for r in out["rows"]])
+    rows = []
+    for r in out["rows"]:
+        o = {c: r[c] for c in PAGE_COLS}
+        o["_id"] = (r["_id"] or "").strip()
+        o["phone"] = _mask(phones.get(r["user_id"]), bool(f.get("pii")))
+        rows.append(o)
+    out["rows"] = I.clean(rows)
+    return out
+
+
 def page(f: dict) -> dict:
+    if not f.get("after"):
+        size = PG.snap_size(int(f.get("limit") or PG.DEFAULT_PAGE_SIZE))
+        first = table_page(f, PG.PageReq(page=1, page_size=size, sort=TABLE_SPEC.default_sort,
+                                          dir=TABLE_SPEC.default_dir, q=(f.get("q") or "").strip()))
+        return {"total": first["total"], "page": 1, "next_after": None,
+                "kpis": [I.kpi("Matching journeys", first["total"])],
+                "sections": [I.paged_table("Journeys", TABLE_COLS, first, TABLE_ID, TABLE_SPEC,
+                                           search_param="q")]}
+    # Legacy keyset request (`after=` cursor) — unchanged for existing callers.
     rules = R.current()
     limit = int(f.get("limit") or 20)
     pg = max(1, int(f.get("page") or 1))

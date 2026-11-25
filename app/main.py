@@ -8,6 +8,7 @@ from app.routers import overview, funnel, utm, dropoff, credit, bre, signups, ky
 from app.routers import admin_permissions, auth, events, executive_overview
 from app.routers import (
     intel_book, intel_campaigns, intel_core, intel_exports, intel_funnel, intel_ops, intel_period,
+    intel_tables,
 )
 from app.core import cache, database, metrics
 from app.core.config import CORS_ORIGINS, CORS_METHODS, CORS_HEADERS, TRUSTED_HOSTS
@@ -140,7 +141,7 @@ app.include_router(
 # `dash.<page>` permission (migration 011) and writes add `dash.<x>.edit`.
 # All of them read analytics.* (rollup worker) and return 503 until it is live.
 for _intel_router in (intel_core, intel_funnel, intel_period, intel_book, intel_ops, intel_campaigns,
-                      intel_exports):
+                      intel_exports, intel_tables):
     app.include_router(_intel_router.router, prefix="/api/intel", tags=["Intel"], dependencies=_PROTECTED)
 
 # The Total Applications report (app/routers/report.py, app/services/application_export.py)

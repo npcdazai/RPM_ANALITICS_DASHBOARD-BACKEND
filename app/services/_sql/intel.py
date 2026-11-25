@@ -85,6 +85,19 @@ def table(title, columns, rows, note="", **kw) -> dict:
             "rows": clean(rows), **kw}
 
 
+def paged_table(title, columns, first: dict, table_id: str, spec, note="", **kw) -> dict:
+    """A record-list table served page by page (app/services/_paging.py).
+    `first` = the page-1 envelope. The frontend fetches further pages from
+    GET /api/intel/<page>/table/<table_id> with the page's own filters plus
+    page / page_size / sort / dir / q."""
+    paging = {k: first[k] for k in ("total", "page", "page_size", "pages", "has_next", "has_previous",
+                                    "sort", "dir", "q")}
+    paging.update(id=table_id, sortable=list(spec.sortable), searchable=bool(spec.search),
+                  page_sizes=[10, 25, 50, 100])
+    return {"type": "table", "title": title, "note": note, "columns": columns,
+            "rows": clean(first["rows"]), "paging": paging, **kw}
+
+
 def chart(kind, title, x, series, rows, note="", **kw) -> dict:
     """kind: 'lines' | 'bars'. series: [[key, label], ...]."""
     return {"type": kind, "title": title, "note": note, "x": x,
