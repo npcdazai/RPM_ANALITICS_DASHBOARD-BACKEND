@@ -155,6 +155,32 @@ def _as_of() -> datetime:
     return now_ist()
 
 
+def _complete(t) -> bool:
+    return bool(t) and all((t.get(k) or 0) > 0 for k in _INPUT_KEYS)
+
+
+def effective_target(rules: dict, month: str) -> tuple[dict | None, str | None]:
+    """The month's saved target, or — when the month has none (or only a
+    collection amount) — a DEFAULT so the page still explains itself: the
+    latest earlier month with a complete target, else the latest later one.
+    Returns (target inputs, default_from month or None). The month's own
+    collection amount, if saved, is kept on top of the default.
+    Display-only: nothing is saved."""
+    targets = rules.get("targets") or {}
+    own = targets.get(month) or {}
+    if _complete(own):
+        return own, None
+    done = sorted(m for m, t in targets.items() if _complete(t))
+    if not done:
+        return None, None
+    earlier = [m for m in done if m < month]
+    src = earlier[-1] if earlier else done[0]
+    t = {k: targets[src][k] for k in _INPUT_KEYS}
+    if own.get("coll_amount"):
+        t["coll_amount"] = own["coll_amount"]
+    return t, src
+
+
 def page(f: dict) -> dict:
     rules = R.current()
     now = now_ist()
@@ -164,8 +190,12 @@ def page(f: dict) -> dict:
     start, end = days_list[0], days_list[-1]
     dim = len(days_list)
     m_label = start.strftime("%B %Y")
-    t = (rules.get("targets") or {}).get(month)
+    t, default_from = effective_target(rules, month)
     col, r = _col, I.r
+    if default_from:
+        # every downstream use of the rules (monthly split for day-wise targets) sees the default
+        rules = {**rules, "targets": {**(rules.get("targets") or {}), month: t}}
+        d_label = date.fromisoformat(default_from + "-01").strftime("%B %Y")
 
     if not t:
         return {"month": month, "has_target": False, "kpis": [],
@@ -317,12 +347,18 @@ def page(f: dict) -> dict:
 
     lacs = lambda v: f"₹{v / 1e5:,.2f} L"  # noqa: E731
     needs = []
+    if default_from:
+        needs.append(_need(f"{m_label} target",
+                           f"no target is saved for {m_label}, so {d_label}'s target is shown as a default",
+                           "check the values above and press Save target to keep them (or change them) for this month"))
     if not (rules.get("targets") or {}).get(month, {}).get("coll_amount"):
         needs.append(_need("Monthly collection target", "collection target vs actual (Servicing & collections) stays empty",
                            "enter 'Collection ₹' above and Save, or upload day-wise targets with the coll_amount column"))
     as_of = _as_of()
+    default_note = f" (default: {d_label}'s target — not saved for {m_label})" if default_from else ""
     return {
         "month": month, "has_target": True, "target_inputs": t, "plan": T,
+        "target_default": ({"from": default_from, "label": d_label} if default_from else None),
         "kpis": [
             _kpi("MTD disbursed", A["amt"], "inr",
                   f"{r(A['amt'], T['disb_amount']) or 0:.1f}% of {lacs(T['disb_amount'])} target"),
@@ -336,7 +372,7 @@ def page(f: dict) -> dict:
             _kpi("MTD signups", A["sig"], note=f"target {T['daily_signups'] * dim:,.0f} for the month"),
             _kpi("ATS MTD", ats, "inr", f"target ₹{T['ats']:,.0f}")],
         "sections": [
-            I.table(f"Overall — {m_label} target vs actual (as of {as_of.strftime('%d %b %H:%M')})",
+            I.table(f"Overall — {m_label} target vs actual (as of {as_of.strftime('%d %b %H:%M')}){default_note}",
                     [col("metric", "Metric", "text"), col("target", "Target", "auto"), col("actual", "Actual", "auto"),
                      col("ach", "Achieved %", "pct"), col("pace", "vs pace to date %", "pct"), col("gap_pp", "Gap (pp)", "pp"),
                      col("need", "Needed / remaining day", "auto"), col("note", "", "text")], overall,
@@ -363,7 +399,11 @@ def page(f: dict) -> dict:
 # ── template / upload / clear (ops.py:314-356) ───────────────────────────────
 
 def template_csv(month: str) -> tuple[str, str]:
-    DT = daily_targets(month, monthly_from_rules(R.current(), month))
+    rules = R.current()
+    t, default_from = effective_target(rules, month)
+    if default_from:   # same default as the page shows (display only)
+        rules = {**rules, "targets": {**(rules.get("targets") or {}), month: t}}
+    DT = daily_targets(month, monthly_from_rules(rules, month))
     buf = io.StringIO()
     w = csv.writer(buf, lineterminator="\r\n")
     w.writerow(["date"] + [k for k, _ in TARGET_METRICS])

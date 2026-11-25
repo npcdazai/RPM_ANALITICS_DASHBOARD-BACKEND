@@ -249,3 +249,32 @@ def test_pipeline_rescales_by_remaining_probability():
     assert F.pipeline({1: 4}, lag, cum, 3) == [2.0, 2.0, 0.0]
     # fully converted cohort (remaining ≤ 1e-9) contributes nothing
     assert F.pipeline({3: 7}, lag, cum, 3) == [0.0, 0.0, 0.0]
+
+
+# ── default target (month without a saved target) ───────────────────────────
+
+_T = {"disb_amount": 600000.0, "ats": 5000.0, "af_to_disb_pct": 40.0, "signup_to_af_pct": 25.0}
+
+
+def test_effective_target_rules():
+    rules = {"targets": {"2026-09": dict(_T, ats=4000.0), "2026-10": _T,
+                         "2026-12": dict(_T, disb_amount=900000.0), "2026-11": {"coll_amount": 70000.0}}}
+    t, src = T.effective_target(rules, "2026-10")
+    assert src is None and t == _T                                   # saved target always wins
+    t, src = T.effective_target(rules, "2026-11")
+    assert src == "2026-10" and t["ats"] == 5000.0 and t["coll_amount"] == 70000.0   # latest earlier + own coll
+    t, src = T.effective_target(rules, "2026-08")
+    assert src == "2026-09"                                          # nothing earlier → nearest later
+    assert T.effective_target({"targets": {}}, "2026-11") == (None, None)
+    assert T.effective_target({"targets": {"2026-11": {"coll_amount": 5.0}}}, "2026-11") == (None, None)
+
+
+def test_page_shows_default_target_for_unsaved_month(monkeypatch):
+    _fake_page_env(monkeypatch, {"targets": {"2026-10": _T}})
+    out = T.page({"month": "2026-11", "dim": "channel", "dim_label": "Channel"})
+    assert out["has_target"] and out["target_default"] == {"from": "2026-10", "label": "October 2026"}
+    assert out["target_inputs"] == _T and out["plan"]["daily_disb_amount"] == 20000      # November: 30 days
+    assert "default: October 2026's target" in out["sections"][0]["title"]
+    assert out["needs"][0]["item"] == "November 2026 target"
+    saved = T.page({"month": "2026-10", "dim": "channel", "dim_label": "Channel"})
+    assert saved["target_default"] is None
