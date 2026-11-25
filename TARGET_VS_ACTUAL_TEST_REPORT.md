@@ -154,14 +154,44 @@ count 120 → 4/day → AF 10/day → signups 40/day; ₹20,000/day. Actuals 1 N
 (short), 3 Nov ₹6,000 (running). Pace = 66,000 ÷ 40,000 = 165 %. Needed = (6,00,000 − 66,000) ÷ 28 = ₹19,071.43.
 3-day AF→disb = 14 ÷ 40 = 35 % → gap −5 pp. The service returns exactly these values.
 
-## 6. Remaining issues
+## 6. Pass 2 — identical JSON, rollup fix, frontend
+
+**Strict differential (no normalisation, tolerance 1e-9)**, re-run on the same 18 fixture scenarios after the
+response-shape change. Keys, column specs, KPI objects, chart objects, rows and values are identical in all 18,
+with two exceptions:
+* 3 daily `ats` cells at an exact half-paisa (§1). This cannot happen on live data, where principal amounts are
+  whole rupees;
+* 2 KPI values differing in the last float bit (≤ 1e-9; summation order).
+
+**Rollup worker (cause of every live difference, §2).** `python -m app.workers.rollup status` showed:
+`journey_facts` last success 24-Nov 18:17, then `QueryCanceled: statement timeout`. Read-only measurements on
+the live DB with the journey_facts SELECT the worker runs:
+
+| Changed journeys | As deployed | With `prefilter` |
+|---|---|---|
+| 9,237 (today's backlog) | **timeout at 590 s** (same failure as the worker) | **25.2 s** |
+| 235 | **timeout at 590 s** (cost does not depend on the set size) | 13.6 s |
+
+Correctness: 4,493 journeys **unchanged** since the last successful refresh (3,000 random + 1,500 with loans)
+were rebuilt with the new SQL and compared with the rows the old code stored. All **56 inserted columns are
+identical** (timestamps compared as instants). The old plan can't finish in time, so this is the proof
+of equivalence.
+
+**Frontend.** `eslint` clean and `vite build` succeeds for the changed files. `npm test` (vitest 5.0.5) cannot
+start any test file on this machine (Node v26.11.1; every suite, including untouched ones, fails with
+"Cannot read properties of undefined (reading 'config')"). This is pre-existing and not caused by these changes.
+
+**HTTP re-run** after the shape change: 40 / 40 passed. **Unit tests**: 157 passed, 87 skipped.
+
+## 7. Remaining issues
 
 | Issue | Where | Status |
 |---|---|---|
 | Month with only a collection target → HTTP 500 | both (reference behaviour) | not changed; needs a business decision |
 | Overdue loans leave historical disbursal counts | both (reference definition) | not changed; needs a business decision |
-| `journey_facts` 17 h stale while `ready()` = true | target environment / rollup worker | operations check |
-| Frontend saves the template as `QM_targets_template_<month>.csv` | `QuickMoney_Frontend_CMS_Revamp/src/features/intel/api.js:168` | outside this repository |
+| `journey_facts` stale since 24-Nov 18:17 (incremental pass timed out) | rollup worker | **code fixed** (`prefilter`); the worker must be redeployed and run (`python -m app.workers.rollup once`, then the usual `run` loop). Not run from here: it writes to the shared `analytics` schema |
+| Other rollup sources report "not backfilled" | rollup worker | separate from this page (it reads only `journey_facts`) |
+| vitest cannot start on Node 26 | frontend tooling | pre-existing |
 | Free-text upload dates in unusual formats may parse differently | D9 | documented; the downloaded format and Excel dates are identical |
 
 Validation scripts (fixture generator, both runners, comparator, live runners, HTTP test, benchmark) were run

@@ -12,7 +12,9 @@ from __future__ import annotations
 import calendar
 import csv
 import io
+import math
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 
 from app.core.database import run_query
 from app.repositories import intel_targets as repo
@@ -125,6 +127,22 @@ def _need(item, why, how):
     return {"item": item, "why": why, "how": how}
 
 
+def _col(key, label, fmt="int"):
+    """Portal column spec (metrics.py:49): [key, label, fmt]. The React table
+    (SectionTable) and the Excel export (export_jobs.py:92) read both shapes."""
+    return [key, label, fmt]
+
+
+def _kpi(label, value, fmt="int", note=""):
+    """Portal kpi() (metrics.py:53): {label, value, fmt, note}, value NOT rounded
+    (only NaN → None). The shared I.kpi rounds to 2 dp and adds `pending`."""
+    if isinstance(value, Decimal):
+        value = float(value)
+    if isinstance(value, float) and math.isnan(value):
+        value = None
+    return {"label": label, "value": value, "fmt": fmt, "note": note}
+
+
 def _as_of() -> datetime:
     """Data time for the 'as of' title: the journey-facts refresh (the portal
     shows its data build time); request time when unknown."""
@@ -147,7 +165,7 @@ def page(f: dict) -> dict:
     dim = len(days_list)
     m_label = start.strftime("%B %Y")
     t = (rules.get("targets") or {}).get(month)
-    col, r = I.col, I.r
+    col, r = _col, I.r
 
     if not t:
         return {"month": month, "has_target": False, "kpis": [],
@@ -270,6 +288,11 @@ def page(f: dict) -> dict:
                   col("cum_ach", "Cum. ach %", "pct")]
     daily_note = ("Event dates (IST): signups, AF payments and disbursals counted on the day they happened. "
                   "Disb ₹ = loan amount disbursed.")
+    # The portal's wrapper edits the daily table AFTER the base page has run
+    # _clean() on it (metrics.py:1387 → 1590-1611): overridden targets stay
+    # unrounded and the met/short re-check uses the cleaned (2 dp) actuals.
+    # Same order here: clean the rows first, then apply the uploads.
+    days = I.clean(days)
     DT = daily_targets(month, monthly_from_rules(rules, month))
     if DT and any(v["_uploaded"] for v in DT.values()):
         dmap = {k.strftime("%a %d %b"): v for k, v in DT.items()}
@@ -301,17 +324,17 @@ def page(f: dict) -> dict:
     return {
         "month": month, "has_target": True, "target_inputs": t, "plan": T,
         "kpis": [
-            I.kpi("MTD disbursed", A["amt"], "inr",
+            _kpi("MTD disbursed", A["amt"], "inr",
                   f"{r(A['amt'], T['disb_amount']) or 0:.1f}% of {lacs(T['disb_amount'])} target"),
-            I.kpi("vs pace to date", r(full_amt, pace), "pct",
+            _kpi("vs pace to date", r(full_amt, pace), "pct",
                   f"{len(full)} full days: {lacs(full_amt)} vs {lacs(pace)} expected"),
-            I.kpi("Needed per remaining day", need_amt_day, "inr", f"≈ {need_cnt_day or 0:,.0f} loans/day for {rem_days} days"),
-            I.kpi("Projected month end", projected, "inr",
+            _kpi("Needed per remaining day", need_amt_day, "inr", f"≈ {need_cnt_day or 0:,.0f} loans/day for {rem_days} days"),
+            _kpi("Projected month end", projected, "inr",
                   f"at current run rate {lacs(run_rate or 0)}/day → {r(projected or 0, T['disb_amount']) or 0:.0f}% of target"),
-            I.kpi("MTD disbursals", A["cnt"], note=f"target {T['disb_count']:,.0f}"),
-            I.kpi("MTD AF payments", A["af"], note=f"target {T['daily_af'] * dim:,.0f} for the month"),
-            I.kpi("MTD signups", A["sig"], note=f"target {T['daily_signups'] * dim:,.0f} for the month"),
-            I.kpi("ATS MTD", ats, "inr", f"target ₹{T['ats']:,.0f}")],
+            _kpi("MTD disbursals", A["cnt"], note=f"target {T['disb_count']:,.0f}"),
+            _kpi("MTD AF payments", A["af"], note=f"target {T['daily_af'] * dim:,.0f} for the month"),
+            _kpi("MTD signups", A["sig"], note=f"target {T['daily_signups'] * dim:,.0f} for the month"),
+            _kpi("ATS MTD", ats, "inr", f"target ₹{T['ats']:,.0f}")],
         "sections": [
             I.table(f"Overall — {m_label} target vs actual (as of {as_of.strftime('%d %b %H:%M')})",
                     [col("metric", "Metric", "text"), col("target", "Target", "auto"), col("actual", "Actual", "auto"),
@@ -321,9 +344,9 @@ def page(f: dict) -> dict:
                          "daily AF; ÷ signup→AF % = daily signups. Ratios on actuals = same-day events over the last 3 complete "
                          "days (disbursals ÷ AF payments; AF payments ÷ signups). 'vs pace' compares completed days only; "
                          "today is still running."),
-            I.chart("lines", "Cumulative disbursal ₹ (lakh): actual vs target", "day",
-                    [["target", "Target (cumulative)"], ["actual", "Actual (cumulative)"]], chart),
-            I.table("Daily — target vs actual", daily_cols, days, ach=True, note=daily_note),
+            {"type": "lines", "title": "Cumulative disbursal ₹ (lakh): actual vs target", "x": "day",   # metrics.py:1378
+             "series": [["target", "Target (cumulative)"], ["actual", "Actual (cumulative)"]], "rows": I.clean(chart)},
+            {**I.table("Daily — target vs actual", daily_cols, [], ach=True, note=daily_note), "rows": days},
             I.table("MTD by lender — " + " | ".join(x["name"] for x in by_l),
                     [col("name", "Lender", "text"), col("af", "AF paid"), col("disb", "Disbursed"),
                      col("af_disb", "AF→disb. %", "pct"), col("amt", "Amount ₹", "inr"),

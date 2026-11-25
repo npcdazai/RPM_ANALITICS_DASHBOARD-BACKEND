@@ -133,15 +133,15 @@ No new endpoint was added.
 
 ## 4. Response JSON comparison
 
-| Element | Reference | Target | Classification |
+| Element | Reference | Target (as found) | Now (after pass 2) |
 |---|---|---|---|
-| Top level | page dict | page dict + `filters` + `meta{built_at, data_until, loan_book_at, source, rules_version}` + `needs` always present | additive, target-wide convention |
-| `columns` entries | `[key, label, fmt]` | `{"key","label","fmt"}` | target-wide convention consumed by the React frontend |
-| KPI objects | `{label, value, fmt, note}` | + `pending: false` | additive |
-| Chart section | no `note` | `note: ""` | additive |
-| KPI values | unrounded floats | rounded to 2 dp | precision only (≤ 0.005) |
-| Day-wise override values (`t_*`, `t_cum_amt`) | unrounded (written after `_clean`) | rounded to 2 dp | precision only (≤ 0.005) |
-| Every key, row, section title, note, status, ordering | — | identical | verified, see test report |
+| Top level | page dict | page dict + `filters` + `meta{built_at, data_until, loan_book_at, source, rules_version}` + `needs` always present | unchanged — additive envelope the React page needs (freshness line, filters echo) |
+| `columns` entries | `[key, label, fmt]` | `{"key","label","fmt"}` | **`[key, label, fmt]`** (React table and Excel export read both) |
+| KPI objects | `{label, value, fmt, note}` | + `pending: false` | **`{label, value, fmt, note}`** |
+| Chart section | no `note` | `note: ""` | **no `note`** |
+| KPI values | unrounded floats | rounded to 2 dp | **unrounded** |
+| Day-wise override values (`t_*`, `t_cum_amt`) | unrounded (written after `_clean`) | rounded to 2 dp | **unrounded — override applied after cleaning, as in the portal** |
+| Every key, row, section title, note, status, ordering | — | identical | identical (strict JSON comparison, test report §1) |
 
 ---
 
@@ -180,5 +180,28 @@ None. Every reference function of this screen exists in the target: KPIs, the ov
 table with day-wise override, lender and channel/family tables, needs, target save, template, upload and clear.
 The defects listed as D1–D5 were incorrect behaviour, not missing features; all five are fixed.
 
-Outside this repository (not changed): the frontend saves the template as `QM_targets_template_<month>.csv`
-(`api.js:168`) instead of the server's `QM_daily_targets_<Mon><YYYY>.csv`.
+## 7. Frontend mapping (QuickMoney_Frontend_CMS_Revamp) vs intel.html
+
+| Reference behaviour | React (as found) | Status |
+|---|---|---|
+| `fmt()` rules (inr / pct 1 dp / pp sign / int / auto per row) | `lib/intelFormat.js` identical | OK |
+| Table colouring: ach ≥100 green, ≥90 amber, else red; pp gap sign; status pills | `SectionTable.jsx` identical | OK |
+| Click a "by channel / family" row → filter the dashboard to it (`link`) | `IntelPage` passed `onChannelClick`, the table reads `onLink` → **rows not clickable** (every intel page) | **Fixed** |
+| Row tooltips show the active filters | passed `activeFiltersText`, table reads `activeFilters` → filter line missing | **Fixed** |
+| Status line "Live data to … (refreshed N min ago)" | data time only, no age → a stale rollup was invisible | **Fixed** (age shown, amber after 60 min) |
+| Template file `QM_daily_targets_<Mon><YYYY>.csv` | saved as `QM_targets_template_<month>.csv` | **Fixed** |
+| Save target posts all inputs (blank = 0) | omits blanks | handled server-side (D1) |
+| Month picker, inputs prefilled from saved target, upload / clear, KPI tiles, needs panel, cumulative line chart | present | OK |
+
+## 8. Data freshness — the cause of every live difference
+
+`analytics.journey_facts` is kept current by `app/workers/rollup.py`. Its change detection does see
+loan-status, KYC, lender and disbursement changes. But on 24-Nov 18:35 the incremental pass **failed with a
+statement timeout** and nothing has refreshed since. The facts SELECT for 9,129 changed journeys took 303 s:
+the planner builds the frame for all ~686k journeys (including the AF aggregate over all 523k KYC rows) and
+applies the "changed" filter last. Fixed in `_sql/journeys.py` (`prefilter`), see the implementation report.
+
+ClickHouse / DuckDB: not needed. The differences were not engine-bound. The page reads 4 aggregates
+(≈1 s total after D2), and the data gap was a failing refresh job, which a second engine would not fix
+(it would need the same refresh). Adding one would mean a third copy of the journey definition to keep
+identical to the portal.

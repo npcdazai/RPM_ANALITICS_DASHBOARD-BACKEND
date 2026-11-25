@@ -165,10 +165,12 @@ def test_page_target_monthly_split(monkeypatch):
     k = {x["label"]: x["value"] for x in out["kpis"]}
     assert k["MTD disbursed"] == 72000 and k["MTD disbursals"] == 15 and k["ATS MTD"] == 4800
     assert k["vs pace to date"] == 165.0                 # 2 full days: 66,000 vs 40,000
-    assert k["Needed per remaining day"] == 19071.43      # (600,000 - 66,000) / 28 days incl. today
+    assert k["Needed per remaining day"] == pytest.approx(534000 / 28)   # unrounded, like the portal's kpi()
     days = next(s for s in out["sections"] if s["title"] == "Daily — target vs actual")
     assert [d["status"] for d in days["rows"][:4]] == ["met", "short", "running", "upcoming"]
-    assert "src" not in days["rows"][0] and all(c["key"] != "src" for c in days["columns"])
+    assert "src" not in days["rows"][0] and all(c[0] != "src" for c in days["columns"])
+    assert days["columns"][0] == ["date", "Day", "text"]               # portal column spec shape
+    assert set(out["kpis"][0]) == {"label", "value", "fmt", "note"}    # portal kpi() keys
     ov = {x["metric"]: x for x in out["sections"][0]["rows"]}
     # last 3 complete days before today = 31 Oct, 1 & 2 Nov (31 Oct has no events)
     assert ov["AF → disbursal ratio % (last 3 days)"]["actual"] == 35.0

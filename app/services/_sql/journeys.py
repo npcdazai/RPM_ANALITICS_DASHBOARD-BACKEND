@@ -119,7 +119,8 @@ _EXT_JOINS = """
 
 
 def journeys_raw_sql(*, wf_filter: str = "TRUE", user_filter: str = "TRUE",
-                     extra_cols: str = "", extended: bool = False) -> tuple[str, str]:
+                     extra_cols: str = "", extended: bool = False,
+                     prefilter: bool | None = None) -> tuple[str, str]:
     """Return (helper_ctes, raw_select) for the live journey frame.
 
     `wf_filter`   — predicate on journey_workflows aliased `w` / `w5`, already
@@ -139,7 +140,21 @@ def journeys_raw_sql(*, wf_filter: str = "TRUE", user_filter: str = "TRUE",
     only when a completed disbursement row exists. The disbursement row's own
     timestamp is kept as `disbursed_txn_at` in the extended frame. See
     docs/intel/DEFINITIONS.md for the comparison that drove this choice.
+
+    `prefilter` (default: on whenever `wf_filter` is not "TRUE") selects the
+    filtered workflows into a MATERIALIZED CTE `_wf` first and builds the frame
+    from it. Without it the planner builds the frame for every journey (incl.
+    the AF-payment aggregate over every KYC) and applies the filter last: a
+    9k-journey incremental rollup pass took ~300 s and hit the worker's
+    statement timeout. Same rows either way (the WHERE clause stays).
     """
+    if prefilter is None:
+        prefilter = wf_filter.strip().upper() != "TRUE"
+    wf_src = "_wf" if prefilter else "journey_workflows"
+    wf_cte = (f""",
+    _wf AS MATERIALIZED (
+        SELECT * FROM journey_workflows w WHERE ({wf_filter.format(w='w')})
+    )""" if prefilter else "")
     helper = f"""
     _orphan_kyc AS MATERIALIZED (
         SELECT o.kyc_id, o.user_id, o.created_at
@@ -162,7 +177,7 @@ def journeys_raw_sql(*, wf_filter: str = "TRUE", user_filter: str = "TRUE",
         ORDER BY w5.workflow_id,
                  ABS(EXTRACT(EPOCH FROM o.created_at - w5.created_at)),
                  o.kyc_id
-    )"""
+    ){wf_cte}"""
     raw = f"""
         SELECT
             w.workflow_id AS journey_id,
@@ -190,7 +205,7 @@ def journeys_raw_sql(*, wf_filter: str = "TRUE", user_filter: str = "TRUE",
             t.processing_fee
             {_EXT_COLS if extended else ""}
             {extra_cols}
-        FROM journey_workflows w
+        FROM {wf_src} w
         JOIN core_users u ON u.user_id = w.user_id
         LEFT JOIN journey_workflow_utm utm ON utm.workflow_id = w.workflow_id
         LEFT JOIN LATERAL (

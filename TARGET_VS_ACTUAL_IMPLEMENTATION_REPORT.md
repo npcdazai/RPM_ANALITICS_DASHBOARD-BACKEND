@@ -14,6 +14,16 @@ Difference IDs (D1…) refer to `TARGET_VS_ACTUAL_COMPARISON.md` §5.
 No file was created in `app/`. No migration, table, index, endpoint or permission was added or removed.
 Unrelated modules were not touched. The two pre-existing uncommitted edits in `migrations/` are not part of this work.
 
+### Pass 2 (same day): identical response JSON, data freshness, frontend mapping
+
+| File | Change |
+|---|---|
+| `app/services/intel_target.py` | `/target` emits the portal's exact shapes: columns `[key, label, fmt]` (`_col`), KPIs `{label, value, fmt, note}` unrounded (`_kpi`), chart without `note`; day-wise override applied **after** row cleaning (portal order), so override targets stay unrounded and met/short uses the cleaned actuals |
+| `app/services/_sql/journeys.py` | `journeys_raw_sql(prefilter=…)`: when a workflow filter is given (rollup incremental + backfill batches), the filtered `journey_workflows` rows are selected into a MATERIALIZED CTE first. Default (live pages, `wf_filter="TRUE"`) unchanged. Today's 9,237-journey pass: timeout at 590 s → 25 s; 56/56 columns identical to stored rows on 4,493 unchanged journeys |
+| `QuickMoney_Frontend_CMS_Revamp/src/features/intel/pages/IntelPage.jsx` | `SectionTable` props fixed (`onLink`, `activeFilters`): linked rows click-to-filter again, tooltips show filters; status line shows "(refreshed N min ago)", amber after 60 min |
+| `QuickMoney_Frontend_CMS_Revamp/src/features/intel/api.js` (+ test) | template saved under the server's name `QM_daily_targets_<Mon><YYYY>.csv` |
+| `tests/test_intel_period.py` | asserts the portal column / KPI shapes |
+
 ## 2. API endpoints updated
 
 ### `PUT /api/intel/target/inputs` (D1)
