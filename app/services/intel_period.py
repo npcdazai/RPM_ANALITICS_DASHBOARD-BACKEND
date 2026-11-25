@@ -90,13 +90,22 @@ def fmt_range(p: tuple[date, date]) -> str:
 _ALIAS = re.compile(r"\bAS (\w+)")
 
 
+TOTAL = object()   # key of the overall row when multi_agg(..., with_total=True)
+
+
 def multi_agg(f: dict, rules: dict, ranges: list[tuple[date, date]], *, group: str | None = None,
-              lender_filter: bool = True, channel_filter: bool = True) -> dict:
+              lender_filter: bool = True, channel_filter: bool = True, with_total: bool = False) -> dict:
     """Event-basis agg rows for several [d0, d1] ranges in one scan.
 
     Returns {group_value: [row_for_range_0, row_for_range_1, ...]} (group
     None → key None). Rows are raw aggregate rows for I.finish_agg. Empty
-    ranges (end < start) aggregate to zero."""
+    ranges (end < start) aggregate to zero.
+
+    `with_total` (with `group`): also return the ungrouped total under key
+    TOTAL from the SAME scan — GROUP BY GROUPING SETS ((group), ()) — instead
+    of a second identical statement without GROUP BY. Same aggregate
+    expressions over the same rows, so the values are identical (a NULL
+    group value and the total row are told apart by GROUPING())."""
     if not ranges:
         return {}
     lo = min(r[0] for r in ranges)
@@ -109,8 +118,13 @@ def multi_agg(f: dict, rules: dict, ranges: list[tuple[date, date]], *, group: s
         sel.append(_ALIAS.sub(lambda m, i=i: f"AS r{i}__{m.group(1)}", s))
     cte = I.enriched_cte(f, rules, b, lender_filter=lender_filter, channel_filter=channel_filter,
                          where=I.window_sql("event"))
+    total = bool(group and with_total)
     gsel = f"{group} AS _key, " if group else ""
-    gby = " GROUP BY 1" if group else ""
+    if total:
+        gsel += f"GROUPING({group}) AS _total, "
+        gby = f" GROUP BY GROUPING SETS (({group}), ())"
+    else:
+        gby = " GROUP BY 1" if group else ""
     rows = run_query(f"WITH {cte} SELECT {gsel}{', '.join(sel)} FROM _e{gby}", b.params)
     out = {}
     for row in rows:
@@ -119,7 +133,12 @@ def multi_agg(f: dict, rules: dict, ranges: list[tuple[date, date]], *, group: s
             if k.startswith("r") and "__" in k:
                 idx, name = k[1:].split("__", 1)
                 per[int(idx)][name] = v
-        out[row.get("_key") if group else None] = per
+        if total and row.get("_total"):
+            out[TOTAL] = per
+        else:
+            out[row.get("_key") if group else None] = per
+    if total and TOTAL not in out:          # no rows at all: same as an empty ungrouped agg
+        out[TOTAL] = [{} for _ in ranges]
     return out
 
 
@@ -456,8 +475,9 @@ def page_period(f: dict, grain: str) -> dict:
         overall_rows = _daily_event_aggregate(f, rules, [cur, prev], lender_filter=False)
         ov = [overall_rows.get((None, cur[0]), {}), overall_rows.get((None, prev[0]), {})]
     else:
-        by_l = multi_agg(f, rules, [cur, prev], group="lender", lender_filter=False)
-        ov = multi_agg(f, rules, [cur, prev], lender_filter=False).get(None) or [{}, {}]
+        # per-lender rows and the overall row from one scan (was two identical scans)
+        by_l = multi_agg(f, rules, [cur, prev], group="lender", lender_filter=False, with_total=True)
+        ov = by_l.pop(TOTAL, None) or [{}, {}]
     lend = []
     for name, (ra, rb) in [(I.lender_name(L), by_l.get(L, [{}, {}])) for L in lenders] + [("Overall", ov)]:
         a, b = finish(ra, cur), finish(rb, prev)

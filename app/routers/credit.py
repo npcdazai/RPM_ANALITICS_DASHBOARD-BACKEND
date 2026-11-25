@@ -15,7 +15,8 @@ router = APIRouter()
 @router.get("/summary")
 def credit_summary():
     """Aggregate summary endpoint for CreditScorePage.jsx."""
-    return cached_endpoint("credit_summary", svc.summary)
+    # heavy: all-time bureau stats (percentiles over kyc_credit_scores), 5.5-6.8 s cold.
+    return cached_endpoint("credit_summary", svc.summary, heavy=True)
 
 
 @router.get("/scores")

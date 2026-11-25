@@ -9,7 +9,9 @@ router = APIRouter()
 
 @router.get("/summary")
 def dropoff_summary():
-    return cached_endpoint("dropoff_summary", svc.summary)
+    # heavy: all-time step aggregates over journey_workflow_steps (10.9M rows),
+    # 14-22 s cold (measured 2026-11-25) -> stale-while-revalidate, <= CACHE_HEAVY_TTL old.
+    return cached_endpoint("dropoff_summary", svc.summary, heavy=True)
 
 
 @router.get("/steps")

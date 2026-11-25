@@ -39,7 +39,8 @@ def get_overview(request: Request):
     """Executive overview (portal metrics.page_overview)."""
     f = _f(request, "overview")
     require_ready("journey_facts")
-    return cached_endpoint(f"intel_overview_{key_of(f)}", lambda: envelope(f, intel_overview.page))
+    # heavy: 5.5-9 s cold (measured 2026-11-25); reads journey_facts (rollup-refreshed).
+    return cached_endpoint(f"intel_overview_{key_of(f)}", lambda: envelope(f, intel_overview.page), heavy=True)
 
 
 @router.get("/channels", dependencies=[Depends(require_permission("dash.channels"))])
@@ -71,7 +72,8 @@ def get_af(request: Request):
     """AF & attribution (portal metrics.page_af)."""
     f = _f(request, "af")
     require_ready("journey_facts")
-    return cached_endpoint(f"intel_af_{key_of(f)}", lambda: envelope(f, intel_af.page))
+    # heavy: 7-9 s cold (measured 2026-11-25); reads journey_facts (rollup-refreshed).
+    return cached_endpoint(f"intel_af_{key_of(f)}", lambda: envelope(f, intel_af.page), heavy=True)
 
 
 @router.get("/repeat", dependencies=[Depends(require_permission("dash.repeat"))])

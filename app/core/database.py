@@ -61,6 +61,45 @@ _MINCONN = 0
 _pool = None
 _pool_lock = threading.Lock()
 
+# Connections idle longer than this are closed instead of reused, so a socket
+# the server or a proxy dropped while idle is never handed to a query.
+_IDLE_RECYCLE_SECONDS = 300.0
+
+
+class _ReusePool(psycopg2.pool.ThreadedConnectionPool):
+    """ThreadedConnectionPool that opens connections lazily AND keeps them.
+
+    psycopg2 keeps a returned connection only while fewer than `minconn` are
+    idle, so `minconn=0` (no eager connections at startup — see _MINCONN)
+    closed EVERY connection after one query: each query paid a new
+    TCP + TLS + auth handshake (150-300 ms to this database; measured
+    2026-11-25: up to 2.4 s per request on 14-query endpoints). Here the pool
+    starts empty and then keeps up to `keep_idle` idle connections for reuse.
+    The ceiling (`maxconn`) is unchanged. Idle connections older than
+    _IDLE_RECYCLE_SECONDS, or already closed, are discarded on checkout.
+    """
+
+    def __init__(self, keep_idle: int, *args, **kwargs):
+        super().__init__(0, *args, **kwargs)     # minconn=0 → nothing opened here
+        self.minconn = keep_idle                 # psycopg2 reads minconn only in _putconn from now on
+        self._idle_since: dict[int, float] = {}
+
+    def _putconn(self, conn, key=None, close=False):
+        super()._putconn(conn, key, close)
+        if not conn.closed:
+            self._idle_since[id(conn)] = time.monotonic()
+        else:
+            self._idle_since.pop(id(conn), None)
+
+    def _getconn(self, key=None):
+        while True:
+            conn = super()._getconn(key)
+            since = self._idle_since.pop(id(conn), None)
+            stale = since is not None and time.monotonic() - since > _IDLE_RECYCLE_SECONDS
+            if not conn.closed and not stale:
+                return conn
+            super()._putconn(conn, key, close=True)    # discard; loop opens / takes another
+
 
 def _get_pool():
     """Create the pool on first use, never at import.
@@ -74,8 +113,8 @@ def _get_pool():
         return _pool
     with _pool_lock:
         if _pool is None:
-            _pool = psycopg2.pool.ThreadedConnectionPool(
-                minconn=_MINCONN,
+            _pool = _ReusePool(
+                _MAXCONN,                      # keep every connection opened for reuse
                 maxconn=_MAXCONN,
                 host=DB_HOST,
                 port=DB_PORT,
@@ -89,7 +128,7 @@ def _get_pool():
                     f" -c statement_timeout={_STATEMENT_TIMEOUT_MS}"
                 ),
             )
-            logger.info("Postgres pool created (minconn=%s maxconn=%s)", _MINCONN, _MAXCONN)
+            logger.info("Postgres pool created (lazy, keeps up to %s idle, maxconn=%s)", _MAXCONN, _MAXCONN)
     return _pool
 
 
@@ -136,8 +175,8 @@ def _get_write_pool():
         return _write_pool
     with _write_pool_lock:
         if _write_pool is None:
-            _write_pool = psycopg2.pool.ThreadedConnectionPool(
-                minconn=_WRITE_MINCONN,
+            _write_pool = _ReusePool(
+                2,                             # audit writes are occasional: keep at most 2 idle
                 maxconn=_WRITE_MAXCONN,
                 host=DB_HOST,
                 port=DB_PORT,
@@ -241,7 +280,21 @@ def run_query(sql: str, params=None, use_cache: bool = True) -> list[dict]:
     """
     if not sql.strip().upper().startswith(("SELECT", "WITH")):
         raise ValueError("Only SELECT queries are allowed.")
+    try:
+        return _run_query_once(sql, params)
+    except _DeadConnection as dead:
+        # A pooled connection the server dropped between uses (restart, idle
+        # kill). This is a read-only SELECT, so running it once more on a new
+        # connection is safe. A timeout or SQL error never gets here.
+        logger.warning("Read connection was dead (%s); retrying once on a new connection", dead.__cause__)
+        return _run_query_once(sql, params)
 
+
+class _DeadConnection(Exception):
+    """The connection itself failed (it is closed now), not the statement."""
+
+
+def _run_query_once(sql: str, params=None) -> list[dict]:
     pool = _get_pool()
     conn = _acquire()
     _report_pool("read", pool)
@@ -254,11 +307,13 @@ def run_query(sql: str, params=None, use_cache: bool = True) -> list[dict]:
             rows = cur.fetchall()
         metrics.observe_query("read", sql, time.perf_counter() - started, len(rows), caller)
         return [dict(r) for r in rows]
-    except (psycopg2.OperationalError, psycopg2.InterfaceError):
+    except (psycopg2.OperationalError, psycopg2.InterfaceError) as exc:
         # The server went away (restart, failover, idle kill). Reusing this
         # connection would turn one blip into a stream of 500s, because the
         # pool would hand the same dead socket to every later request.
         broken = True
+        if conn.closed and not isinstance(exc, psycopg2.errors.QueryCanceled):
+            raise _DeadConnection() from exc
         raise
     finally:
         if not broken:

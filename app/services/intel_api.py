@@ -10,7 +10,9 @@ journey_workflows) — the one intel page that does (INTEL_PORT_PLAN.md, page
 the `called_at` index. Every value is a bound parameter (the portal
 interpolated d0 / d1 into the SQL).
 """
-from datetime import datetime, timezone
+import threading
+import time
+from datetime import date, datetime, timezone
 
 from app.core.database import run_query
 from app.services._sql import intel as I
@@ -20,43 +22,99 @@ THIRD_PARTY = [("PAN verification", "KYC"), ("Email verification", "KYC"), ("Aad
                ("e-NACH mandate", "Banking"), ("Easebuzz payments (AF & repayments)", "Payments"),
                ("SmartPing WhatsApp", "Communication"), ("SMS / OTP", "Communication")]
 
+# lender_id → lender_name pairs (SELECT DISTINCT … FROM kyc_profiles). Reference
+# data: 2 rows today, but the lookup seq-scans all ~524k KYC rows — and, inlined
+# as a join subquery, once per parallel worker (3 × ~1.6 s per statement,
+# measured 2026-11-25). Fetched once and kept in-process for _PAIRS_TTL.
+_PAIRS_TTL = 600.0
+_pairs_cache: dict = {"at": 0.0, "pairs": None}
+_pairs_lock = threading.Lock()
+
+
+def _lender_pairs() -> tuple[list[str], list[str]]:
+    now = time.monotonic()
+    with _pairs_lock:
+        if _pairs_cache["pairs"] is not None and now - _pairs_cache["at"] < _PAIRS_TTL:
+            return _pairs_cache["pairs"]
+    rows = run_query("SELECT DISTINCT lender_id, lender_name FROM kyc_profiles WHERE lender_name IS NOT NULL")
+    pairs = ([r["lender_id"] for r in rows], [r["lender_name"] for r in rows])
+    with _pairs_lock:
+        _pairs_cache.update(at=now, pairs=pairs)
+    return pairs
+
+
 _LENDER_JOIN = """
     FROM lending_lender_response_calls c
     JOIN lending_lender_responses r USING (response_id)
-    LEFT JOIN (SELECT DISTINCT lender_id, lender_name FROM kyc_profiles
-               WHERE lender_name IS NOT NULL) k ON k.lender_id = r.lender_id"""
+    LEFT JOIN unnest(%(k_ids)s::text[], %(k_names)s::text[]) AS k(lender_id, lender_name)
+           ON k.lender_id = r.lender_id"""
+
+
+def _calls_and_baseline(d0: str, d1: str) -> tuple[list[dict], dict]:
+    """The period's per-(lender, API) call stats and the last-7-days success
+    rate (baseline), from ONE scan of the call log over both windows (they
+    overlap almost entirely) instead of two. Same groups and values as the
+    two separate statements: a group is in `calls` only if it has a call in
+    the period, in the baseline only if it has one in the last 7 days."""
+    ids, names = _lender_pairs()
+    rows = run_query(f"""
+        WITH x AS (
+            SELECT COALESCE(k.lender_name, r.lender_id) AS lender, c.api_name, c.called_at, c.is_success,
+                   c.status_code,
+                   (c.called_at >= %(d0)s::date AND c.called_at < %(d1)s::date + 1) AS in_p,
+                   (c.called_at >= now() - interval '7 days') AS in_b
+            {_LENDER_JOIN}
+            WHERE (c.called_at >= %(d0)s::date AND c.called_at < %(d1)s::date + 1)
+               OR c.called_at >= now() - interval '7 days'
+        )
+        SELECT lender, api_name,
+               COUNT(*) FILTER (WHERE in_p) AS calls, COUNT(*) FILTER (WHERE in_p AND is_success) AS ok,
+               COUNT(*) FILTER (WHERE in_p AND status_code BETWEEN 400 AND 499) AS e4,
+               COUNT(*) FILTER (WHERE in_p AND status_code >= 500) AS e5,
+               MAX(called_at) FILTER (WHERE in_p) AS last_call,
+               MAX(called_at) FILTER (WHERE in_p AND is_success) AS last_ok,
+               MAX(called_at) FILTER (WHERE in_p AND NOT is_success) AS last_fail,
+               COUNT(*) FILTER (WHERE in_b) AS b_calls, COUNT(*) FILTER (WHERE in_b AND is_success) AS b_ok
+        FROM x
+        GROUP BY 1, 2""", {"d0": d0, "d1": d1, "k_ids": ids, "k_names": names})
+    calls = [r for r in rows if r["calls"]]
+    base = {(r["lender"], r["api_name"]): I.r(r["b_ok"], r["b_calls"]) for r in rows if r["b_calls"]}
+    return calls, base
 
 
 def _calls(d0: str, d1: str) -> list[dict]:
-    return run_query(f"""
-        SELECT COALESCE(k.lender_name, r.lender_id) AS lender, c.api_name,
-               COUNT(*) AS calls, COUNT(*) FILTER (WHERE c.is_success) AS ok,
-               COUNT(*) FILTER (WHERE c.status_code BETWEEN 400 AND 499) AS e4,
-               COUNT(*) FILTER (WHERE c.status_code >= 500) AS e5,
-               MAX(c.called_at) AS last_call,
-               MAX(c.called_at) FILTER (WHERE c.is_success) AS last_ok,
-               MAX(c.called_at) FILTER (WHERE NOT c.is_success) AS last_fail
-        {_LENDER_JOIN}
-        WHERE c.called_at >= %(d0)s::date AND c.called_at < %(d1)s::date + 1
-        GROUP BY 1, 2""", {"d0": d0, "d1": d1})
+    return _calls_and_baseline(d0, d1)[0]
 
 
 def _baseline() -> dict:
-    rows = run_query(f"""
-        SELECT COALESCE(k.lender_name, r.lender_id) AS lender, c.api_name,
-               COUNT(*) AS calls, COUNT(*) FILTER (WHERE c.is_success) AS ok
-        {_LENDER_JOIN}
-        WHERE c.called_at >= now() - interval '7 days'
-        GROUP BY 1, 2""")
-    return {(x["lender"], x["api_name"]): I.r(x["ok"], x["calls"]) for x in rows}
+    today = datetime.now(timezone.utc).date().isoformat()
+    return _calls_and_baseline(today, today)[1]
 
 
+# Easebuzz window: COALESCE(initiated_at, updated_at) in [d0, d1]. Written as
+# an OR of two index-usable conditions (same rows: initiated_at in range, or
+# initiated_at NULL and updated_at in range) for short ranges — 7 days:
+# 4.4 s → 0.56 s, today: 5.0 s → 0.03 s (idx_payments_initiated instead of a
+# 900 MB seq scan). Past ~15 days the index path reads half the table and the
+# original seq-scan form is faster (30 days: 3.9 s vs 5.2 s), so it is kept.
+_PAY_RANGE_SHORT = """(initiated_at >= %(d0)s::date AND initiated_at < %(d1)s::date + 1)
+        OR (initiated_at IS NULL AND updated_at >= %(d0)s::date AND updated_at < %(d1)s::date + 1)"""
+_PAY_RANGE_LONG = """COALESCE(initiated_at, updated_at) >= %(d0)s::date
+       AND COALESCE(initiated_at, updated_at) < %(d1)s::date + 1"""
+_SHORT_RANGE_DAYS = 15
+
+# The Email and PAN rows read the same rejected workflows of the period: one
+# CTE referenced twice is materialised once → one scan of journey_workflows
+# instead of two (same rows, same aggregates).
 _SIGNALS_SQL = """
+    WITH rej AS MATERIALIZED (
+        SELECT rejection_reason, last_activity_at FROM journey_workflows
+         WHERE is_rejected AND created_at >= %(d0)s::date AND created_at < %(d1)s::date + 1
+    )
     SELECT 'Easebuzz payments (AF & repayments)' AS api, COUNT(*) AS calls,
            COUNT(*) FILTER (WHERE status = 'completed') AS ok, MAX(updated_at) AS last_call
       FROM billing_payments
-     WHERE COALESCE(initiated_at, updated_at) >= %(d0)s::date
-       AND COALESCE(initiated_at, updated_at) < %(d1)s::date + 1
+     WHERE {pay_range}
     UNION ALL
     SELECT 'e-NACH mandate', COUNT(*), COUNT(*) FILTER (WHERE status = 'authorized'), MAX(updated_at)
       FROM lending_mandates WHERE created_at >= %(d0)s::date AND created_at < %(d1)s::date + 1
@@ -64,13 +122,13 @@ _SIGNALS_SQL = """
     SELECT 'Email verification', COUNT(*) FILTER (WHERE rejection_reason ILIKE '%%email%%'),
            COUNT(*) FILTER (WHERE rejection_reason ILIKE '%%email%%' AND rejection_reason NOT ILIKE '%%limit exceeded%%'),
            MAX(last_activity_at) FILTER (WHERE rejection_reason ILIKE '%%limit exceeded%%')
-      FROM journey_workflows WHERE is_rejected AND created_at >= %(d0)s::date AND created_at < %(d1)s::date + 1
+      FROM rej
     UNION ALL
     SELECT 'PAN verification', COUNT(*) FILTER (WHERE rejection_reason ILIKE '%%pan%%'),
            COUNT(*) FILTER (WHERE rejection_reason ILIKE '%%pan%%'
                             AND rejection_reason NOT ILIKE ANY (ARRAY['%%service unavailable%%', '%%source down%%'])),
            MAX(last_activity_at) FILTER (WHERE rejection_reason ILIKE ANY (ARRAY['%%service unavailable%%', '%%source down%%']))
-      FROM journey_workflows WHERE is_rejected AND created_at >= %(d0)s::date AND created_at < %(d1)s::date + 1"""
+      FROM rej"""
 
 
 def _status(r, sr, b, now) -> str:
@@ -86,8 +144,7 @@ def _status(r, sr, b, now) -> str:
 
 def page(f: dict) -> dict:
     d0, d1 = f["d0"], f["d1"]
-    calls = _calls(d0, d1)
-    bmap = _baseline()
+    calls, bmap = _calls_and_baseline(d0, d1)   # one scan for both windows
     now = datetime.now(timezone.utc)
     rows = []
     for r in calls:
@@ -97,7 +154,9 @@ def page(f: dict) -> dict:
                      "last_call": r["last_call"], "last_ok": r["last_ok"], "last_fail": r["last_fail"]})
     rows.sort(key=lambda x: ({"Down": 0, "Degraded": 1, "OK": 2}[x["status"]], x["lender"], -x["calls"]))
 
-    smap = {s["api"]: s for s in run_query(_SIGNALS_SQL, {"d0": d0, "d1": d1})}
+    short = (date.fromisoformat(d1) - date.fromisoformat(d0)).days + 1 <= _SHORT_RANGE_DAYS
+    sql = _SIGNALS_SQL.replace("{pay_range}", _PAY_RANGE_SHORT if short else _PAY_RANGE_LONG)
+    smap = {s["api"]: s for s in run_query(sql, {"d0": d0, "d1": d1})}
     tp = []
     for nm, cat in THIRD_PARTY:
         s = smap.get(nm)

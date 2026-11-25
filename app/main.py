@@ -3,6 +3,7 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from starlette.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from app.routers import overview, funnel, utm, dropoff, credit, bre, signups, kyc, fees, disbursements, repayments, rejections, campaign
 from app.routers import admin_permissions, auth, events, executive_overview
@@ -57,6 +58,10 @@ app = FastAPI(title="RapidMoney Analytics API", lifespan=lifespan)
 # Response flow is the reverse, so SecurityHeaders stamps headers on every
 # response (including 413 from SizeCap, 429 from RateLimit, and 400 from
 # TrustedHost), and RequestLog sees the final status/latency for every request.
+# Innermost: compress JSON/CSV responses >= 1 kB (dashboard payloads are
+# 3-16 kB and compress 3-4x, e.g. /intel/target 16.3 kB -> 4.4 kB). Starlette
+# never compresses text/event-stream, so the SSE live-sync stream is untouched.
+app.add_middleware(GZipMiddleware, minimum_size=1024, compresslevel=5)
 app.add_middleware(SecurityHeadersMiddleware)
 app.add_middleware(
     CORSMiddleware,
