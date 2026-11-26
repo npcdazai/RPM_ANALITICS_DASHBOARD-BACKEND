@@ -39,6 +39,24 @@ def now_ist() -> datetime:
     return datetime.now(IST)
 
 
+def data_now() -> datetime:
+    """The portal's `now = d["built_at"]` (metrics.py:978): the journey-facts
+    build time in IST, not the wall clock. Default day / month / quarter /
+    year and follow-up maturity are anchored to the data, so a rollup that is
+    behind (or a request just after IST midnight) does not default the page
+    to a day with no data yet and show all-zero KPIs. Request time when the
+    watermark is unknown."""
+    try:
+        r = run_query("SELECT last_success_at FROM analytics.rollup_watermarks WHERE source = 'journey_facts'")
+        t = r[0]["last_success_at"] if r else None
+    except Exception:  # noqa: BLE001
+        t = None
+    if t is None:
+        return now_ist()
+    t = t.replace(tzinfo=timezone.utc) if t.tzinfo is None else t
+    return min(t.astimezone(IST), now_ist())
+
+
 def add_months(d: date, n: int) -> date:
     """pd.DateOffset(months=n): day clamped to the target month's length."""
     y, m = divmod(d.month - 1 + n, 12)
@@ -328,7 +346,7 @@ def _best_day(f: dict, day: date, by: str) -> tuple[date, int] | None:
 
 def page_period(f: dict, grain: str) -> dict:
     rules = R.current()
-    now = now_ist()
+    now = data_now()
     today = now.date()
     last = today - timedelta(days=1) if f.get("complete_only") else today
     first_day = first_signup_day(f) or today
@@ -492,6 +510,9 @@ def page_period(f: dict, grain: str) -> dict:
     dim_label = f.get("dim_label", "Channel")
     col = I.col
     return {
+        # the day actually shown (default = data day), so the page bar's date
+        # picker shows it instead of the browser's today
+        **({"day": cur[0].isoformat()} if grain == "daily" else {}),
         "range": {"current": fmt_range(cur), "prior": fmt_range(prev), "label": label},
         "kpis": [
             I.kpi("Signups", A["signups"], note=f"prior {B['signups']:,}" if has_prev else ""),

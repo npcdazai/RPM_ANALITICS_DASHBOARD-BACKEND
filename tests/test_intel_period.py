@@ -14,6 +14,30 @@ from app.services import intel_period as P
 from app.services import intel_target as T
 
 
+# ── data-anchored "now" (portal now = d["built_at"]) ─────────────────────────
+
+def test_data_now_uses_rollup_build_time_not_wall_clock(monkeypatch):
+    from datetime import datetime, timezone
+    built = datetime(2026, 11, 25, 12, 32, tzinfo=timezone.utc)          # 25 Nov 18:02 IST
+    monkeypatch.setattr(P, "run_query", lambda sql, *a: [{"last_success_at": built}])
+    monkeypatch.setattr(P, "now_ist", lambda: datetime(2026, 11, 26, 17, 48, tzinfo=P.IST))
+    got = P.data_now()
+    assert got.date() == date(2026, 11, 25) and (got.hour, got.minute) == (18, 2)
+
+
+def test_data_now_falls_back_to_request_time(monkeypatch):
+    from datetime import datetime
+    wall = datetime(2026, 11, 26, 17, 48, tzinfo=P.IST)
+    monkeypatch.setattr(P, "now_ist", lambda: wall)
+    monkeypatch.setattr(P, "run_query", lambda sql, *a: [])
+    assert P.data_now() == wall
+
+    def boom(*a):
+        raise RuntimeError("no table")
+    monkeypatch.setattr(P, "run_query", boom)
+    assert P.data_now() == wall
+
+
 # ── period date maths ────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("d, n, want", [
