@@ -1,244 +1,196 @@
-"""Password hashing, user authentication, and JWT issuing/verification.
+"""User authentication, session tokens and token validation.
 
-Passwords are PBKDF2-HMAC-SHA256 (stdlib — no extra dependency). The stored
-format is:  pbkdf2_sha256$<iterations>$<salt_hex>$<hash_hex>
+Passwords: bcrypt (app/auth/password.py). Legacy PBKDF2 hashes still verify
+and are upgraded to bcrypt on the next successful login.
 
-Authentication path (POR Track 1 Phase A1):
-  1. Look up the username in `qcm.app_users` via the repo. If the
-     row exists and the password hash matches, return a `UserPrincipal`
-     carrying the DB role.
-  2. If the table does not exist yet (pre-migration) OR the username is not
-     in the table, fall back to the env-configured single credential
-     (`AUTH_USERNAME` + `AUTH_PASSWORD_HASH` / `AUTH_PASSWORD`). That env
-     user is assigned the `superadmin` role at runtime so the dashboard
-     keeps functioning until the migration runs and the first row lands.
+Login (`authenticate_login`):
+  1. Look the identifier up in qcm.app_users by username OR email. The row
+     must have a password set; an invited user who has not used the
+     set-password link cannot log in yet.
+  2. If no row matches, fall back to the env-configured single credential
+     (AUTH_USERNAME + AUTH_PASSWORD_HASH / AUTH_PASSWORD), which is a
+     superadmin with no modules gate. This keeps a fresh install usable
+     before the first user exists.
 
-Both paths produce a `UserPrincipal(username, role)` which is what everything
-downstream — JWT issue, `require_auth`, `require_role` — operates on.
+Sessions (`create_access_token`): a `type=session` JWT whose sha256 is stored
+in qcm.tokens, one per user (a new login ends the previous session).
+Logout and force-logout delete the row, so the token dies immediately.
+
+Validation (`validate_token`): signature + expiry + type=session, then
+against the cached auth state: the user exists, is Active, token_version
+matches, and the session row is present and unexpired.
 """
-import hashlib
+from __future__ import annotations
+
 import hmac
-import secrets
-import datetime
+import logging
 
-import jwt
+import psycopg2
 
-from app.core.config import (
-    AUTH_USERNAME,
-    AUTH_PASSWORD,
-    AUTH_PASSWORD_HASH,
-    JWT_SECRET,
-    JWT_ALGORITHM,
-    JWT_EXPIRE_HOURS,
-)
+from app.auth import password as pw
+from app.auth import tokens
+from app.auth.errors import ACCOUNT_INACTIVE, INVALID_CREDENTIALS, INVALID_OR_EXPIRED_TOKEN
+from app.auth.modules import effective_permissions
 from app.core import auth_cache
+from app.core.config import AUTH_PASSWORD, AUTH_PASSWORD_HASH, AUTH_USERNAME, JWT_EXPIRE_HOURS
 from app.core.roles import Role, UserPrincipal
-from app.repositories import app_users as users_repo
 
-_ITERATIONS = 240_000
+logger = logging.getLogger("rpm.auth")
 
-
-# ── Password hashing ──────────────────────────────────────────────────────────
-
-def hash_password(password: str, *, iterations: int = _ITERATIONS) -> str:
-    salt = secrets.token_bytes(16)
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, iterations)
-    return f"pbkdf2_sha256${iterations}${salt.hex()}${dk.hex()}"
-
-
-def verify_password(password: str, stored: str) -> bool:
-    """Constant-time verification. Returns False on any malformed hash."""
-    try:
-        algo, iters, salt_hex, hash_hex = stored.split("$")
-        if algo != "pbkdf2_sha256":
-            return False
-        dk = hashlib.pbkdf2_hmac(
-            "sha256", password.encode(), bytes.fromhex(salt_hex), int(iters)
-        )
-        return hmac.compare_digest(dk.hex(), hash_hex)
-    except (ValueError, AttributeError):
-        return False
-
+# Re-exported for existing callers (set_password.py, admin endpoints, services).
+hash_password = pw.hash_password
+verify_password = pw.verify_password
 
 # ── Env-based credential (fallback) ───────────────────────────────────────────
-# Resolved once at import. AUTH_PASSWORD_HASH wins; otherwise the plaintext
-# AUTH_PASSWORD is hashed here so a bare password never sits in memory.
-
-_ENV_PASSWORD_HASH = AUTH_PASSWORD_HASH or (
-    hash_password(AUTH_PASSWORD) if AUTH_PASSWORD else ""
-)
-
+_ENV_PASSWORD_HASH = AUTH_PASSWORD_HASH or (pw.hash_password(AUTH_PASSWORD) if AUTH_PASSWORD else "")
 AUTH_CONFIGURED = bool(AUTH_USERNAME and _ENV_PASSWORD_HASH)
 
 
-def _principal_with_group(username: str, role: Role) -> UserPrincipal:
-    """Load the group assignment + its permission set, build the principal.
-
-    Isolated so the env fallback and the DB path share one code path for
-    attaching Track 3 state. On missing tables (pre-migration-003) the
-    permissions set is empty and `group_name` is None — the user is
-    authenticated but sees an empty sidebar until the migration runs.
-
-    Login reads fresh from the database (no cache), which also replaces any
-    cached entry on the next token validation.
-    """
-    auth_cache.invalidate_user(username)
-    state = auth_cache.get_auth_state(username, use_cache=False)
+def build_principal(username: str, role: Role, state: dict) -> UserPrincipal:
+    """Principal from the cached auth state; permissions are module-filtered."""
+    modules = state.get("modules")
+    mods = frozenset(modules) if modules is not None else None
     return UserPrincipal(
         username=username,
         role=role,
-        permissions=frozenset(state["permissions"]),
-        group_name=state["group_name"],
+        permissions=effective_permissions(state.get("permissions") or [], mods),
+        group_name=state.get("group_name"),
+        user_id=state.get("user_id"),
+        email=state.get("email"),
+        name=state.get("name"),
+        roles=tuple(state.get("roles") or ()),
+        modules=mods,
     )
+
+
+def _fresh_principal(username: str, role: Role) -> UserPrincipal:
+    auth_cache.invalidate_user(username)
+    return build_principal(username, role, auth_cache.get_auth_state(username, use_cache=False))
 
 
 def _authenticate_env(username: str, password: str) -> UserPrincipal | None:
-    """Try the env-configured single credential. Returns a `superadmin`
-    principal on match, else None."""
     if not AUTH_CONFIGURED:
         return None
-    # Compare both fields even on username mismatch, so response time does not
-    # reveal whether the username was correct.
+    # Both compared on every attempt so timing does not reveal the username.
     user_ok = hmac.compare_digest(username or "", AUTH_USERNAME)
-    pass_ok = verify_password(password or "", _ENV_PASSWORD_HASH)
+    pass_ok = pw.verify_password(password or "", _ENV_PASSWORD_HASH)
     if user_ok and pass_ok:
-        return _principal_with_group(AUTH_USERNAME, Role.SUPERADMIN)
+        return _fresh_principal(AUTH_USERNAME, Role.SUPERADMIN)
     return None
 
 
-def _authenticate_db(username: str, password: str) -> UserPrincipal | None:
-    """Try the `qcm.app_users` table. Returns the row's role on
-    match, else None. Returns None silently if the table is missing (the
-    repo logs that case once per boot)."""
-    row = users_repo.fetch_by_username(username)
-    if not row:
+def _find_db_user(identifier: str) -> dict | None:
+    from app.auth import repo as auth_repo
+    try:
+        return auth_repo.find_login_user(identifier)
+    except (psycopg2.errors.UndefinedTable, psycopg2.errors.UndefinedColumn):
+        # Pre-migration-015 database: username-only lookup, every row has a password.
+        from app.repositories import app_users as users_repo
+        row = users_repo.fetch_by_username(identifier)
+        if not row:
+            return None
+        return {**row, "password_set": True, "status": "Active", "tier": row.get("role")}
+    except psycopg2.Error as exc:
+        logger.warning("user lookup failed: %s", exc)
         return None
-    stored_hash = row.get("password_hash") or ""
-    if not verify_password(password or "", stored_hash):
-        return None
-    return _principal_with_group(row["username"], Role.parse(row.get("role")))
+
+
+def authenticate_login(identifier: str, password: str) -> tuple[UserPrincipal | None, str | None]:
+    """(principal, None) on success, else (None, code). The inactive code is
+    only revealed after the password checked out, so it cannot be used to
+    probe which accounts exist."""
+    identifier = (identifier or "").strip()
+    row = _find_db_user(identifier) if identifier else None
+    if row is not None:
+        stored = row.get("password_hash")
+        if not row.get("password_set", True) or not pw.verify_password(password or "", stored):
+            return None, INVALID_CREDENTIALS
+        if row.get("status") == "Inactive":
+            return None, ACCOUNT_INACTIVE
+        if pw.needs_rehash(stored, password) and row.get("id") is not None:
+            try:
+                from app.auth import repo as auth_repo
+                auth_repo.rehash_password(row["id"], pw.hash_password(password))
+            except psycopg2.Error as exc:     # an upgrade failure must not block the login
+                logger.warning("password re-hash skipped: %s", exc)
+        return _fresh_principal(row["username"], Role.parse(row.get("tier") or row.get("role"))), None
+    principal = _authenticate_env(identifier, password)
+    return (principal, None) if principal else (None, INVALID_CREDENTIALS)
 
 
 def authenticate(username: str, password: str) -> UserPrincipal | None:
-    """Verify a login attempt. DB first, env fallback.
-
-    Returns a `UserPrincipal` on success, `None` on failure. Callers should
-    not distinguish between "wrong password" and "no such user" — the same
-    None lands either way.
-    """
-    principal = _authenticate_db(username, password)
-    if principal is not None:
-        return principal
-    return _authenticate_env(username, password)
+    """Backward-compatible wrapper: principal or None."""
+    return authenticate_login(username, password)[0]
 
 
-# ── JWT ───────────────────────────────────────────────────────────────────────
+# ── Session tokens ───────────────────────────────────────────────────────────
 
-def create_access_token(principal: UserPrincipal) -> tuple[str, int]:
-    """Issue a JWT for a validated principal. Returns `(token, expires_in_s)`.
-
-    Carries `sub` (username) and `role` (lowercase label). Role rotation
-    propagates within one `JWT_EXPIRE_HOURS` window — keep that short
-    (default 1h, POR Track 1 Phase A1 decision 4).
-    """
+def create_access_token(principal: UserPrincipal, *, client_ip: str | None = None,
+                        user_agent: str | None = None) -> tuple[str, int]:
+    """Issue a session JWT and record it in qcm.tokens, replacing the user's
+    previous session. Returns (token, expires_in_seconds)."""
     expires_in = JWT_EXPIRE_HOURS * 3600
-    now = datetime.datetime.now(datetime.timezone.utc)
-    payload = {
-        "sub": principal.username,
-        "role": principal.role.label,
-        "iat": now,
-        "exp": now + datetime.timedelta(seconds=expires_in),
-    }
-    # Stamp token with the user's current token_version so a force-logout
-    # (bump_token_version) revokes every outstanding JWT. Env-fallback user
-    # has no row → no claim written → no revocation check at validate time.
-    tv = users_repo.fetch_token_version(principal.username)
-    if tv is not None:
-        payload["tv"] = tv
-    return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM), expires_in
+    state = auth_cache.get_auth_state(principal.username, use_cache=False)
+    payload = {"sub": principal.username, "role": principal.role.label}
+    if state.get("user_id") is not None:
+        payload["uid"] = state["user_id"]
+    if state.get("token_version") is not None:
+        payload["tv"] = state["token_version"]
+    token = tokens.sign_token(payload, expires_in, tokens.SESSION)
+    if state.get("user_id") is not None and state.get("sessions") is not None:
+        from app.auth import repo as auth_repo
+        auth_repo.start_session(state["user_id"], tokens.token_hash(token),
+                                tokens.expiry_date(expires_in), client_ip, user_agent)
+    auth_cache.invalidate_user(principal.username)
+    return token, expires_in
 
 
-def _decode_access_token(token: str) -> dict | None:
-    """Return the raw JWT payload, or None if the token is invalid/expired.
-
-    Private: callers go through :func:`authenticate_token` so there is a
-    single place to add rules (claim checks, revocation, role lookups, …)
-    later.
-    """
+def end_session(token: str, username: str | None) -> None:
+    from app.auth import repo as auth_repo
     try:
-        return jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
-    except jwt.PyJWTError:
-        return None
+        auth_repo.end_session(tokens.token_hash(token))
+    except (psycopg2.errors.UndefinedTable, psycopg2.errors.UndefinedColumn):
+        pass
+    auth_cache.invalidate_user(username)
+
+
+def validate_token(token: str | None) -> tuple[UserPrincipal | None, str | None]:
+    """(principal, None) for a live session, else (None, error code).
+
+    Blocking (DB/Redis on a cache miss): call from a threadpool."""
+    import time
+
+    claims = tokens.verify_token(token, tokens.SESSION)
+    if not claims or not claims.get("sub"):
+        return None, INVALID_OR_EXPIRED_TOKEN
+    sub = claims["sub"]
+    state = auth_cache.get_auth_state(sub)
+    if state["exists"]:
+        if state["disabled"]:
+            return None, ACCOUNT_INACTIVE
+        tv = claims.get("tv")
+        if tv is not None and state["token_version"] is not None and int(tv) != int(state["token_version"]):
+            return None, INVALID_OR_EXPIRED_TOKEN
+        sessions = state.get("sessions")
+        if sessions is not None:
+            exp = sessions.get(tokens.token_hash(token))
+            if exp is None or int(exp) <= time.time():
+                return None, INVALID_OR_EXPIRED_TOKEN
+    elif not (AUTH_CONFIGURED and hmac.compare_digest(sub, AUTH_USERNAME)):
+        # The row is gone (user deleted) and it is not the env user.
+        return None, INVALID_OR_EXPIRED_TOKEN
+    return build_principal(sub, Role.parse(claims.get("role")), state), None
 
 
 def authenticate_token(token: str | None) -> UserPrincipal | None:
-    """Validate a token and return the `UserPrincipal`, or None.
-
-    Single call site for token validation. Both the bearer-header path
-    (`require_auth` in app/routers/auth.py) and the SSE query-token path
-    (`stream` in app/routers/events.py) go through here so a future change
-    — new claim, revocation list, re-check role against DB — lands in
-    exactly one place.
-
-    The role comes from the JWT (so role changes propagate within one
-    `JWT_EXPIRE_HOURS` window). Permissions are re-read from the DB on
-    every validated token so that a superadmin's matrix edit takes effect
-    immediately — users don't need to re-login to see a new page appear
-    in their sidebar.
-
-    A user disabled by a superadmin is rejected on their next request. The
-    disabled flag, token_version, group and permissions come from
-    `auth_cache.get_auth_state` — one DB round trip on a miss, none on a hit.
-    The admin endpoints invalidate the cached entry when they change any of
-    those facts, so revocation is immediate in the normal case and bounded by
-    AUTH_CACHE_TTL_SECONDS (default 30 s) in the worst case (see
-    app/core/auth_cache.py). Env-fallback users (not in qcm.app_users) are
-    never seen as disabled.
-
-    Blocking: this function does network I/O. Call it from a threadpool
-    (sync FastAPI dependencies already run there), never directly on the
-    event loop.
-    """
-    if not token:
-        return None
-    payload = _decode_access_token(token)
-    if not payload:
-        return None
-    sub = payload.get("sub")
-    if not sub:
-        return None
-    state = auth_cache.get_auth_state(sub)
-    if state["disabled"]:
-        return None
-    # Force-logout check: if the JWT carries a `tv` claim, it must match
-    # the user's current token_version. A superadmin bumping the version
-    # (force_logout) revokes every outstanding JWT.
-    token_tv = payload.get("tv")
-    current_tv = state["token_version"]
-    if token_tv is not None and current_tv is not None and int(token_tv) != int(current_tv):
-        return None
-    role = Role.parse(payload.get("role"))
-    return UserPrincipal(
-        username=sub,
-        role=role,
-        permissions=frozenset(state["permissions"]),
-        group_name=state["group_name"],
-    )
+    """Principal or None. Used by the SSE stream and /metrics."""
+    return validate_token(token)[0]
 
 
 def token_subject(token: str | None) -> str | None:
-    """`sub` of a token whose signature and expiry are valid, else None.
-
-    Pure CPU (HMAC verify) — no database, no Redis — so it is safe to call on
-    the event loop. Used by the rate limiter to key requests per user. It does
-    NOT check revocation; the route's own auth dependency does that. A revoked
-    user's requests are still counted against their own bucket and then
-    rejected with 401 by `require_auth`.
-    """
-    if not token:
-        return None
-    payload = _decode_access_token(token)
-    if not payload:
-        return None
-    sub = payload.get("sub")
+    """`sub` of a correctly signed, unexpired token, else None. CPU only (no
+    DB, no Redis); the rate limiter keys requests per user with it. It does
+    NOT check revocation; the route's auth dependency does."""
+    claims = tokens.verify_token(token, None)
+    sub = claims.get("sub") if claims else None
     return sub if isinstance(sub, str) and sub else None

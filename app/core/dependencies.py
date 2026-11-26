@@ -10,49 +10,20 @@ today that is `/api/auth/me` only. Every data router gates by role.
 """
 from __future__ import annotations
 
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, Request
 
+from app.auth import errors
+from app.auth.middleware import check_permission, require_auth, require_module  # noqa: F401
 from app.core.roles import Role, UserPrincipal
-from app.routers.auth import require_auth
 from app.services import audit
 
 
 def require_permission(key: str):
-    """Factory: return a FastAPI dependency that asserts the caller's group
-    grants `key`. 403 on missing permission, 401 from `require_auth` on
-    missing/invalid token.
-
-    Pair this with `require_role` only when both axes genuinely matter —
-    the role tier governs admin surfaces (edit the matrix, manage users);
-    this permission check governs dashboard-page access. Most data routes
-    need `require_permission` and NOT `require_role`.
-
-    Writes an `rbac.permission_denied` audit row so forensic queries can
-    answer "who tried to open X and lacked permission".
-    """
-    def _dep(
-        request: Request,
-        principal: UserPrincipal = Depends(require_auth),
-    ) -> UserPrincipal:
-        if not principal.has_permission(key):
-            audit.write(
-                "rbac.permission_denied",
-                "denied",
-                request=request,
-                actor=principal,
-                metadata={
-                    "path": request.url.path,
-                    "method": request.method,
-                    "required_permission": key,
-                    "user_group": principal.group_name,
-                },
-            )
-            raise HTTPException(
-                status.HTTP_403_FORBIDDEN,
-                f"missing_permission: requires {key!r}",
-            )
-        return principal
-    return _dep
+    """Dependency: the caller must hold `key`. Same as
+    `app.auth.middleware.check_permission`: 403 {"code": "UNAUTHORIZED"}, plus
+    an `rbac.permission_denied` audit row. Permissions are effective ones, so
+    a page permission also needs the page's module (app/auth/modules.py)."""
+    return check_permission(key)
 
 
 def require_role(minimum: Role):
@@ -93,9 +64,7 @@ def require_role(minimum: Role):
                     "required_role": minimum.label,
                 },
             )
-            raise HTTPException(
-                status.HTTP_403_FORBIDDEN,
-                f"insufficient_role: requires {minimum.label} or higher",
-            )
+            raise errors.forbidden(f"insufficient_role: requires {minimum.label} or higher",
+                                   errors.UNAUTHORIZED)
         return principal
     return _dep

@@ -76,6 +76,11 @@ def _client_ip(request: Request) -> str:
     return client.host if client else "unknown"
 
 
+_PUBLIC_AUTH_PATHS = frozenset({
+    "/api/auth/login", "/api/auth/set-password", "/api/auth/forgot-password", "/api/auth/reset-password",
+})
+
+
 def _user_bucket(sub: str) -> str:
     return "user:" + hashlib.sha256(sub.encode("utf-8")).hexdigest()[:24]
 
@@ -86,7 +91,9 @@ def _bucket(request: Request) -> tuple[str, int]:
 
     # The login route is IP-keyed because there is (by definition) no
     # authenticated user yet.
-    if path == "/api/auth/login":
+    # The set/reset/forgot-password routes are public too, and share the
+    # login bucket, so they cannot be used to brute-force tokens or spam mail.
+    if path in _PUBLIC_AUTH_PATHS:
         return f"ip:{_client_ip(request)}:login", RATE_LIMIT_LOGIN_PER_IP_PER_MIN
 
     # SSE: count the open-time request only. Each opened stream = 1 hit.

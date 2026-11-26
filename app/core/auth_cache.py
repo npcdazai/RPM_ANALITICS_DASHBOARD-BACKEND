@@ -9,10 +9,10 @@ Why
     data itself came from cache.
 
 What is cached (and what is not)
-    Key   qm:auth:v1:{sha256(lower(username))[:32]}   (no raw username in Redis)
-    Value {"x": exists, "d": disabled, "tv": token_version, "g": group name,
-           "p": [permission keys], "e": epoch}
-    Never cached: passwords, password hashes, JWTs, or any secret.
+    Key   qm:auth:v2:{sha256(lower(username))[:32]}   (no raw username in Redis)
+    Value {"s": state (see get_auth_state), "e": epoch}
+    Sessions are cached as sha256(JWT) -> expiry. A hash cannot be replayed
+    as a token. Never cached: passwords, password hashes, JWTs, or any secret.
 
 Freshness / revocation
     * TTL is AUTH_CACHE_TTL_SECONDS (default 30 s).
@@ -48,12 +48,14 @@ logger = logging.getLogger("rpm.auth.cache")
 
 AUTH_CACHE_TTL_SECONDS = int(os.getenv("AUTH_CACHE_TTL_SECONDS", "30"))
 
-_PREFIX = "qm:auth:v1"
+_PREFIX = "qm:auth:v2"
 _K_EPOCH = "qm:auth:epoch"
 
 # Answer for a username that is not in qcm.app_users (the env-fallback user).
-_ABSENT = {"exists": False, "disabled": False, "token_version": None,
-           "group_name": None, "permissions": []}
+# modules/sessions None = "not enforced" (no row to enforce them against).
+_ABSENT = {"exists": False, "user_id": None, "email": None, "name": None, "password_set": True,
+           "disabled": False, "token_version": None, "roles": [], "group_name": None,
+           "permissions": [], "modules": None, "sessions": None}
 
 
 def _key(username: str) -> str:
@@ -67,12 +69,9 @@ def _redis():
 
 # ── DB load ──────────────────────────────────────────────────────────────────
 
-def _load_from_db(username: str) -> dict:
-    """One round trip in the normal case. Falls back to the legacy per-table
-    lookups when the qcm tables are missing (pre-migration installs), which
-    keeps their exact degradation behavior."""
-    # Imported lazily: the repositories import app.core.database, which must
-    # stay importable without this module.
+def _load_legacy(username: str) -> dict:
+    """Pre-migration-015 database: one group per user, no modules/sessions
+    tables. modules/sessions = None, so they are not enforced."""
     from app.repositories import app_users as users_repo
     from app.repositories import groups as groups_repo
 
@@ -81,8 +80,7 @@ def _load_from_db(username: str) -> dict:
     except psycopg2.errors.UndefinedTable:
         tv = users_repo.fetch_token_version(username)
         group = groups_repo.fetch_group_for_username(username)
-        return {
-            "exists": tv is not None,
+        row = None if tv is None else {
             "disabled": users_repo.is_disabled(username),
             "token_version": tv,
             "group_name": group["name"] if group else None,
@@ -90,14 +88,32 @@ def _load_from_db(username: str) -> dict:
         }
     if row is None:
         return dict(_ABSENT)
-    return {"exists": True, **row}
+    return {**_ABSENT, "exists": True, **row,
+            "roles": [row["group_name"]] if row.get("group_name") else []}
+
+
+def _load_from_db(username: str) -> dict:
+    """One round trip: user, roles, permissions (union over roles), modules
+    and active session hashes. Falls back to the legacy query when the
+    migration-015 tables/columns are missing."""
+    from app.auth import repo as auth_repo  # lazy: repositories import app.core.database
+
+    try:
+        row = auth_repo.fetch_auth_state(username)
+    except (psycopg2.errors.UndefinedTable, psycopg2.errors.UndefinedColumn):
+        return _load_legacy(username)
+    if row is None:
+        return dict(_ABSENT)
+    return {**_ABSENT, "exists": True, **row}
 
 
 # ── Public API ───────────────────────────────────────────────────────────────
 
 def get_auth_state(username: str, *, use_cache: bool = True) -> dict:
     """Return the user's authorization state:
-        {exists, disabled, token_version, group_name, permissions}
+        {exists, user_id, email, name, password_set, disabled, token_version,
+         roles, group_name, permissions, modules, sessions}
+    `sessions` maps sha256(token) -> expiry epoch for unexpired sessions.
     """
     if not username:
         return dict(_ABSENT)
@@ -117,15 +133,9 @@ def get_auth_state(username: str, *, use_cache: bool = True) -> dict:
         epoch = epoch_raw or "0"
         if raw:
             cached = json.loads(raw)
-            if cached.get("e") == epoch:
+            if cached.get("e") == epoch and isinstance(cached.get("s"), dict):
                 metrics.AUTH_CACHE.labels("hit").inc()
-                return {
-                    "exists": bool(cached["x"]),
-                    "disabled": bool(cached["d"]),
-                    "token_version": cached["tv"],
-                    "group_name": cached["g"],
-                    "permissions": list(cached["p"]),
-                }
+                return {**_ABSENT, **cached["s"]}
     except (redis.RedisError, ValueError, KeyError, TypeError) as e:
         metrics.AUTH_CACHE.labels("error").inc()
         logger.warning("auth cache read failed (%s) — using database", e)
@@ -134,10 +144,8 @@ def get_auth_state(username: str, *, use_cache: bool = True) -> dict:
     metrics.AUTH_CACHE.labels("miss").inc()
     state = _load_from_db(username)
     try:
-        client.set(key, json.dumps({
-            "x": state["exists"], "d": state["disabled"], "tv": state["token_version"],
-            "g": state["group_name"], "p": state["permissions"], "e": epoch,
-        }, separators=(",", ":")), ex=AUTH_CACHE_TTL_SECONDS)
+        client.set(key, json.dumps({"s": state, "e": epoch}, separators=(",", ":"), default=str),
+                   ex=AUTH_CACHE_TTL_SECONDS)
     except redis.RedisError as e:
         logger.warning("auth cache write failed (%s)", e)
     return state

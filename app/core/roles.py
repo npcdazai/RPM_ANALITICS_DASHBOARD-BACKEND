@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import IntEnum
-from typing import FrozenSet
+from typing import FrozenSet, Optional, Tuple
 
 
 class Role(IntEnum):
@@ -44,17 +44,24 @@ class Role(IntEnum):
 class UserPrincipal:
     """A validated caller. Frozen so handlers can't mutate it mid-request.
 
-    Carries both axes (see Track 3 BRD §15):
-      * `role` — administrative tier (require_role).
-      * `permissions` — the set of dashboard-page keys the user's group
-        grants (require_permission). Empty set = user has no group yet /
-        matrix tables are missing; downstream `has_permission` returns
-        False for every check.
+      * `role` is the administrative tier (require_role).
+      * `permissions` is the EFFECTIVE permission set: the union over the
+        user's roles, minus the page permissions whose module is not
+        allocated to them (app/auth/modules.py). Every
+        `require_permission` / `has_permission` check therefore enforces
+        modules too.
+      * `modules` is None when modules are not enforced (env-fallback user,
+        or a pre-migration-015 database).
     """
     username: str
     role: Role
     permissions: FrozenSet[str] = field(default_factory=frozenset)
     group_name: str | None = None
+    user_id: int | None = None
+    email: str | None = None
+    name: str | None = None
+    roles: Tuple[str, ...] = ()
+    modules: Optional[FrozenSet[str]] = None
 
     @property
     def role_label(self) -> str:
@@ -62,3 +69,6 @@ class UserPrincipal:
 
     def has_permission(self, key: str) -> bool:
         return key in self.permissions
+
+    def has_module(self, key: str) -> bool:
+        return self.modules is None or key in self.modules

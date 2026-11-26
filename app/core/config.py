@@ -61,6 +61,26 @@ JWT_SECRET = os.getenv("JWT_SECRET", "")
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRE_HOURS = int(os.getenv("JWT_EXPIRE_HOURS", "1"))
 
+# ── RBAC / account flows (app/auth/) ─────────────────────────────────────────
+# Session TTL is JWT_EXPIRE_HOURS. The single-purpose emailed links get their own TTLs.
+SET_PASSWORD_TOKEN_TTL_HOURS = int(os.getenv("SET_PASSWORD_TOKEN_TTL_HOURS", "72"))
+RESET_PASSWORD_TOKEN_TTL_MINUTES = int(os.getenv("RESET_PASSWORD_TOKEN_TTL_MINUTES", "30"))
+# Bootstrap admin: created by the seed only while qcm.app_users is empty, then
+# kept on the Admin role with every module on every seed run.
+BOOTSTRAP_ADMIN_EMAIL = os.getenv("BOOTSTRAP_ADMIN_EMAIL", "").strip()
+BOOTSTRAP_ADMIN_NAME = os.getenv("BOOTSTRAP_ADMIN_NAME", "Administrator").strip()
+BOOTSTRAP_ADMIN_PASSWORD = os.getenv("BOOTSTRAP_ADMIN_PASSWORD", "")
+# Base URL of the dashboard, used to build the links in set/reset-password emails.
+FRONTEND_BASE_URL = os.getenv("FRONTEND_BASE_URL", "http://localhost:5173").rstrip("/")
+# Outgoing mail. With SMTP_HOST unset the links are logged on the server and
+# returned to the admin who triggered them (create-user / reset-password).
+SMTP_HOST = os.getenv("SMTP_HOST", "").strip()
+SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
+SMTP_USER = os.getenv("SMTP_USER", "")
+SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "")
+SMTP_FROM = os.getenv("SMTP_FROM", "") or SMTP_USER
+SMTP_SECURITY = os.getenv("SMTP_SECURITY", "starttls").strip().lower()   # starttls | ssl | none
+
 # ── Centralized Redis cache ───────────────────────────────────────────────────
 # One shared cache across all workers/instances, refreshed when the DB changes
 # (its WAL position moves) rather than on fixed TTLs. See app/core/cache.py.
@@ -80,7 +100,7 @@ REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 CORS_ORIGINS = [
     o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()
 ]
-CORS_METHODS = ["GET", "POST", "OPTIONS"]
+CORS_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 CORS_HEADERS = ["Authorization", "Content-Type"]
 
 if not CORS_ORIGINS:

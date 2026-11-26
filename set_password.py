@@ -75,7 +75,7 @@ def main() -> None:
 
     print(f"\nUpdated {ENV_PATH}")
     print(f"  AUTH_USERNAME      = {username}")
-    print("  AUTH_PASSWORD_HASH = pbkdf2_sha256$… (written)")
+    print("  AUTH_PASSWORD_HASH = $2b$… (bcrypt, written)")
     print("\nRestart the backend for the change to take effect.")
     print("Existing JWTs stay valid until they expire (JWT_EXPIRE_HOURS).")
 

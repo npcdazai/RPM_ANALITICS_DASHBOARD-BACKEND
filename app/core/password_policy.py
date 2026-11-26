@@ -6,7 +6,7 @@ only side that decides — never trust the client's "valid" call.
 
 Rules (chosen to be strict enough to block obvious weakness without being
 so strict users write passwords on a sticky note):
-    - 10 to 128 characters
+    - 10 to 72 characters (bcrypt reads at most 72 bytes; longer is refused, not truncated)
     - must include at least one lowercase letter
     - must include at least one uppercase letter
     - must include at least one digit
@@ -24,7 +24,7 @@ from fastapi import HTTPException, status
 
 
 MIN_LENGTH = 10
-MAX_LENGTH = 128
+MAX_LENGTH = 72
 
 # Deliberately short — this is a last-ditch block on the most common
 # passwords, not a comprehensive dictionary. Longer lists belong in a
@@ -55,8 +55,8 @@ def _issues(pw: str, *, username: str | None) -> list[str]:
         return ["password is required"]
     if len(pw) < MIN_LENGTH:
         issues.append(f"must be at least {MIN_LENGTH} characters")
-    if len(pw) > MAX_LENGTH:
-        issues.append(f"must be no more than {MAX_LENGTH} characters")
+    if len(pw) > MAX_LENGTH or len(pw.encode("utf-8")) > MAX_LENGTH:
+        issues.append(f"must be no more than {MAX_LENGTH} characters (bytes)")
     if pw != pw.strip():
         issues.append("must not start or end with whitespace")
     if not any(c.islower() for c in pw):

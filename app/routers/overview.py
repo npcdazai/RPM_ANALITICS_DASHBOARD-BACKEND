@@ -13,7 +13,9 @@
 other value silently ran the `web` SQL under a new cache key, so junk values
 could mint unlimited keys and cold computations.
 """
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
+
+from app.auth.middleware import check_any_permission, check_permission
 
 from app.core.cache import cached_endpoint
 from app.services import overview as svc
@@ -26,32 +28,33 @@ def _platform(value: str) -> str:
     return clean_choice(value, PLATFORMS, "platform", "all")
 
 
-@router.get("/kpis")
+@router.get("/kpis", dependencies=[Depends(check_permission("dash.overview"))])
 def get_kpis(platform: str = Query("all")):
     platform = _platform(platform)
     return cached_endpoint(f"kpis_{platform}", lambda: svc.kpis(platform))
 
 
-@router.get("/hourly")
+@router.get("/hourly", dependencies=[Depends(check_permission("dash.overview"))])
 def get_hourly(platform: str = Query("all")):
     platform = _platform(platform)
     return cached_endpoint(f"hourly_{platform}", lambda: svc.hourly(platform))
 
 
-@router.get("/hourly-fees")
+@router.get("/hourly-fees",  # also drawn on the Fees page
+            dependencies=[Depends(check_any_permission("dash.overview", "dash.fees"))])
 def get_hourly_fees(platform: str = Query("all")):
     platform = _platform(platform)
     return cached_endpoint(f"hourly_fees_{platform}",
                            lambda: svc.hourly_fees(platform))
 
 
-@router.get("/today")
+@router.get("/today", dependencies=[Depends(check_permission("dash.overview"))])
 def get_today(platform: str = Query("all")):
     platform = _platform(platform)
     return cached_endpoint(f"today_{platform}", lambda: svc.today(platform))
 
 
-@router.get("/range")
+@router.get("/range", dependencies=[Depends(check_permission("dash.overview"))])
 def get_range_summary(
     date_from: str = None,
     date_to: str = None,
@@ -64,7 +67,7 @@ def get_range_summary(
                            lambda: svc.range_summary(date_from, date_to, platform))
 
 
-@router.get("/platform-summary")
+@router.get("/platform-summary", dependencies=[Depends(check_permission("dash.overview"))])
 def get_platform_summary(date_from: str = None, date_to: str = None):
     """All/Web/App breakdown in ONE query — guarantees All = Web + App."""
     date_from, date_to = clean_date_range(date_from, date_to)
@@ -73,6 +76,6 @@ def get_platform_summary(date_from: str = None, date_to: str = None):
                            lambda: svc.platform_summary(date_from, date_to))
 
 
-@router.get("/monthly")
+@router.get("/monthly", dependencies=[Depends(check_permission("dash.overview"))])
 def get_monthly():
     return cached_endpoint("monthly", svc.monthly)

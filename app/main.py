@@ -6,11 +6,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from app.routers import overview, funnel, utm, dropoff, credit, bre, signups, kyc, fees, disbursements, repayments, rejections, campaign
-from app.routers import admin_permissions, auth, events, executive_overview
+from app.routers import admin_permissions, auth, auth_admin, auth_permissions, auth_roles, events, executive_overview
 from app.routers import (
     intel_book, intel_campaigns, intel_core, intel_exports, intel_funnel, intel_ops, intel_period,
     intel_tables,
 )
+from app.auth import errors as auth_errors
 from app.core import cache, database, metrics
 from app.core.config import CORS_ORIGINS, CORS_METHODS, CORS_HEADERS, TRUSTED_HOSTS
 from app.core.dependencies import require_permission, require_role
@@ -51,6 +52,8 @@ async def lifespan(app):
 
 
 app = FastAPI(title="RapidMoney Analytics API", lifespan=lifespan)
+# Auth/RBAC errors render as {"detail": ..., "code": ...} (app/auth/errors.py).
+auth_errors.install(app)
 
 # Middleware runs in LIFO order: the last `add_middleware` wraps the outside.
 # Final request flow:
@@ -104,6 +107,11 @@ async def prometheus_metrics(request: Request):
 
 
 app.include_router(auth.router, prefix="/api/auth", tags=["Auth"])
+# RBAC administration. Each route checks its own permission (users.*, roles.*,
+# permissions.*); every 2xx is written to qcm.activity_logs.
+app.include_router(auth_admin.router, prefix="/api/auth/admin", tags=["Auth admin"])
+app.include_router(auth_roles.router, prefix="/api/auth/role", tags=["Auth roles"])
+app.include_router(auth_permissions.router, prefix="/api/auth/permission", tags=["Auth permissions"])
 # SSE live-sync stream. Not behind _PROTECTED — EventSource can't send a bearer
 # header, so it authenticates via ?access_token= and validates internally.
 app.include_router(events.router, prefix="/api/events", tags=["Events"])
@@ -111,19 +119,30 @@ app.include_router(events.router, prefix="/api/events", tags=["Events"])
 # `require_role(Role.SUPERADMIN)` inside the router — no additional gate here.
 app.include_router(admin_permissions.router, prefix="/api/admin", tags=["Admin"])
 
+# Classic dashboard routers: logged-in viewer AND the page permission. The
+# permission is module-filtered (app/auth/modules.py), so the page's module
+# must be allocated too. These pages were only role-gated before migration 015.
+def _page(key: str):
+    return [Depends(require_role(Role.VIEWER)), Depends(require_permission(key))]
+
+
+for _router, _prefix, _tag, _perm in (
+    (funnel.router, "/api/funnel", "Funnel", "dash.funnel"),
+    (utm.router, "/api/utm", "UTM", "dash.utm"),
+    (dropoff.router, "/api/dropoff", "Dropoff", "dash.dropoff"),
+    (credit.router, "/api/credit", "Credit", "dash.credit"),
+    (bre.router, "/api/bre", "BRE", "dash.bre"),
+    (signups.router, "/api/signups", "Signups", "dash.signups"),
+    (kyc.router, "/api/kyc", "KYC", "dash.kyc"),
+    (fees.router, "/api/fees", "Fees", "dash.fees"),
+    (disbursements.router, "/api/disbursements", "Disbursements", "dash.disbursements"),
+    (rejections.router, "/api/rejections", "Rejections", "dash.rejections"),
+    (campaign.router, "/api/campaign", "Campaign", "dash.campaign"),
+    (repayments.router, "/api/repayments", "Repayments", "dash.repayments"),
+):
+    app.include_router(_router, prefix=_prefix, tags=[_tag], dependencies=_page(_perm))
+# Overview checks per route: /hourly-fees is shared with the Fees page.
 app.include_router(overview.router, prefix="/api/overview", tags=["Overview"], dependencies=_PROTECTED)
-app.include_router(funnel.router, prefix="/api/funnel", tags=["Funnel"], dependencies=_PROTECTED)
-app.include_router(utm.router, prefix="/api/utm", tags=["UTM"], dependencies=_PROTECTED)
-app.include_router(dropoff.router, prefix="/api/dropoff", tags=["Dropoff"], dependencies=_PROTECTED)
-app.include_router(credit.router, prefix="/api/credit", tags=["Credit"], dependencies=_PROTECTED)
-app.include_router(bre.router, prefix="/api/bre", tags=["BRE"], dependencies=_PROTECTED)
-app.include_router(signups.router, prefix="/api/signups", tags=["Signups"], dependencies=_PROTECTED)
-app.include_router(kyc.router, prefix="/api/kyc", tags=["KYC"], dependencies=_PROTECTED)
-app.include_router(fees.router, prefix="/api/fees", tags=["Fees"], dependencies=_PROTECTED)
-app.include_router(disbursements.router, prefix="/api/disbursements", tags=["Disbursements"], dependencies=_PROTECTED)
-app.include_router(rejections.router, prefix="/api/rejections", tags=["Rejections"], dependencies=_PROTECTED)
-app.include_router(campaign.router, prefix="/api/campaign", tags=["Campaign"], dependencies=_PROTECTED)
-app.include_router(repayments.router, prefix="/api/repayments", tags=["Repayments"], dependencies=_PROTECTED)
 # Business → Executive Overview. First page of the "Business" section; ports
 # the Manish `intel/metrics.page_overview` KPI shape onto the revamp's
 # router/service/repository stack with the same Redis-watermark cache.

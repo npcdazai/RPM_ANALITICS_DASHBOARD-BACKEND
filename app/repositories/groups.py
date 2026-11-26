@@ -29,7 +29,7 @@ logger = logging.getLogger("rpm.auth.groups")
 
 _SQL_LIST_GROUPS = """
     SELECT g.id, g.name, g.description, g.is_system, g.created_at,
-           (SELECT COUNT(*) FROM qcm.app_users u WHERE u.group_id = g.id) AS user_count
+           (SELECT COUNT(*) FROM qcm.user_roles ur WHERE ur.role_id = g.id) AS user_count
     FROM qcm.groups g
     ORDER BY g.is_system DESC, g.name
 """
@@ -195,6 +195,7 @@ _SQL_DELETE_GROUP = """
     DELETE FROM qcm.groups
     WHERE id = %(id)s AND is_system = FALSE
       AND NOT EXISTS (SELECT 1 FROM qcm.app_users WHERE group_id = %(id)s)
+      AND NOT EXISTS (SELECT 1 FROM qcm.user_roles WHERE role_id = %(id)s)
 """
 
 _SQL_CLEAR_GROUP_PERMS = """
@@ -233,23 +234,29 @@ def delete_group(group_id: int) -> int:
 
 
 def set_group_permissions(group_id: int, keys: list[str], granted_by: str) -> None:
-    """Replace the group's entire permission set with `keys`. Two writes
-    (clear + insert each) — a transaction here would require a higher-level
-    helper in `database.py`; the window is narrow enough to tolerate in
-    Phase A3 scope."""
-    run_write(_SQL_CLEAR_GROUP_PERMS, {"id": group_id})
-    for key in keys:
-        run_write(_SQL_INSERT_GROUP_PERM, {
-            "group_id": group_id,
-            "permission_key": key,
-            "granted_by": granted_by,
-        })
+    """Replace the group's entire permission set with `keys`, in one transaction."""
+    from app.core.database import run_write_tx
+
+    def tx(cur):
+        cur.execute(_SQL_CLEAR_GROUP_PERMS, {"id": group_id})
+        for key in dict.fromkeys(keys):
+            cur.execute(_SQL_INSERT_GROUP_PERM, {"group_id": group_id, "permission_key": key,
+                                                 "granted_by": granted_by})
+    run_write_tx(tx)
 
 
 def set_user_group(user_id: int, group_id: Optional[int]) -> int:
-    return run_write(_SQL_UPDATE_USER_GROUP, {
-        "user_id": user_id, "group_id": group_id,
-    })
+    """Legacy single-group assignment: replaces the user's non-Admin roles
+    with `group_id` (or none). An Admin role the user holds is kept; the
+    multi-role API is /api/auth/role/assign. Returns 0 for an unknown user."""
+    from app.auth import repo as auth_repo
+    rows = run_query("SELECT ur.role_id, g.name FROM qcm.user_roles ur JOIN qcm.groups g ON g.id = ur.role_id "
+                     "WHERE ur.user_id = %(u)s", {"u": user_id})
+    if not run_query("SELECT 1 FROM qcm.app_users WHERE id = %(u)s", {"u": user_id}):
+        return 0
+    keep = [r["role_id"] for r in rows if r["name"].lower() == auth_repo.ADMIN_ROLE.lower()]
+    auth_repo.replace_user_roles(user_id, ([group_id] if group_id else []) + keep, "legacy-admin")
+    return 1
 
 
 # ── one-shot boot warning ────────────────────────────────────────────────────
