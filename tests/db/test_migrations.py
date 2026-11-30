@@ -47,3 +47,16 @@ def test_010_apply_and_rollback(fixture_db):
     assert "idx_core_users_synced_at" in _indexes(conn)
     apply_index_migration(conn, "010_rollup_change_indexes.rollback.sql")
     assert "idx_core_users_synced_at" not in _indexes(conn)
+
+
+NEW_016 = {"idx_kycscore_fetched_at", "idx_baf_paid_at_confirmed", "idx_disb_completed_at_amounts"}
+
+
+def test_016_apply_and_rollback(fixture_db):
+    conn = fixture_db["conn"]
+    apply_index_migration(conn, "016_kpi_live_tail_indexes.sql")
+    apply_index_migration(conn, "016_kpi_live_tail_indexes.sql")            # idempotent
+    assert NEW_016 <= _indexes(conn)
+    apply_index_migration(conn, "016_kpi_live_tail_indexes.rollback.sql")
+    apply_index_migration(conn, "016_kpi_live_tail_indexes.rollback.sql")
+    assert not (NEW_016 & _indexes(conn))
