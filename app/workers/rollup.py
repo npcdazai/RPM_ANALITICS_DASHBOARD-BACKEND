@@ -907,6 +907,12 @@ def main(argv: list[str] | None = None) -> int:
     except AlreadyRunning as e:
         logger.warning("%s", e)
         return 2
+    except KeyboardInterrupt:
+        # pm2 stop / restart (SIGINT). Any open transaction is rolled back with
+        # the connection; every write is an idempotent recompute, so the next
+        # run redoes it. Exit cleanly instead of dumping a traceback.
+        logger.info("rollup worker stopped")
+        return 0
     finally:
         release_lock(conn)
         conn.close()

@@ -24,6 +24,14 @@ def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="python -m app.workers.exports")
     p.add_argument("cmd", choices=("run", "once"))
     a = p.parse_args(argv)
+    try:
+        return _loop(a.cmd)
+    except KeyboardInterrupt:   # pm2 stop / restart (SIGINT): exit cleanly, no traceback
+        logger.info("export worker stopped")
+        return 0
+
+
+def _loop(cmd: str) -> int:
     last_cleanup = 0.0
     while True:
         try:
@@ -36,7 +44,7 @@ def main(argv=None) -> int:
             t0 = time.monotonic()
             X.run_job(job_id)
             logger.info("export %s finished in %.1fs", job_id, time.monotonic() - t0)
-        elif a.cmd == "once":
+        elif cmd == "once":
             return 0
         if time.time() - last_cleanup > 600:
             n = X.cleanup()

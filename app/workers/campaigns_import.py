@@ -379,13 +379,28 @@ def main(argv=None) -> int:
     if a.cmd == "once":
         print(json.dumps(_once(a.full), default=str))
         return 0
-    while True:
-        t0 = time.monotonic()
-        try:
-            logger.info("import: %s", _once(False))
-        except Exception as e:  # noqa: BLE001 — keep the loop alive
-            logger.error("campaign import failed: %s", e)
-        time.sleep(max(60.0, a.interval - (time.monotonic() - t0)))
+    from app.core import campaigns_db
+    idle_logged = False
+    try:
+        while True:
+            t0 = time.monotonic()
+            if not campaigns_db.is_configured():
+                # Not an error to repeat every pass: nothing can change until
+                # CAMPAIGNS_DB_* is set and the worker restarted. The watermark
+                # keeps the last recorded error for the campaigns page.
+                if not idle_logged:
+                    logger.warning("campaign import idle: CAMPAIGNS_DB_* not set in backend/.env "
+                                   "(set it and restart qm-campaigns to enable)")
+                    idle_logged = True
+            else:
+                try:
+                    logger.info("import: %s", _once(False))
+                except Exception as e:  # noqa: BLE001 — keep the loop alive
+                    logger.error("campaign import failed: %s", e)
+            time.sleep(max(60.0, a.interval - (time.monotonic() - t0)))
+    except KeyboardInterrupt:   # pm2 stop / restart (SIGINT): exit cleanly, no traceback
+        logger.info("campaign import worker stopped")
+        return 0
 
 
 if __name__ == "__main__":
