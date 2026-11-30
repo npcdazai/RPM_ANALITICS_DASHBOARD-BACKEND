@@ -11,6 +11,7 @@ operational rows on every refresh.
     python -m app.workers.rollup run [--interval 60]        # loop forever
     python -m app.workers.rollup reconcile [--days 7]       # recompute recent days, purge deleted journeys
     python -m app.workers.rollup verify [--fix]             # compare monthly totals vs live, repair drift
+    python -m app.workers.rollup nightly                    # reconcile + verify --fix (`run` does it daily)
 
 Safety
   * Writes ONLY to the `analytics` schema. Never touches operational tables.
@@ -786,6 +787,40 @@ def run_verify(conn, fix: bool) -> dict:
     return {"drift": drift, "fixed": bool(fix and drift)}
 
 
+# ── Nightly repair ──────────────────────────────────────────────────────────
+# Incremental passes recompute every day touched by a changed row (via the
+# change column), so late inserts and status changes are covered. Hard
+# DELETEs leave no changed row behind; the nightly repair catches them:
+# reconcile (recompute the last N days) + verify --fix (any month whose live
+# count differs from the rollup). `run` triggers it once per IST day.
+NIGHTLY_HOUR_IST = int(os.getenv("ROLLUP_NIGHTLY_HOUR_IST", "2"))
+NIGHTLY_RECONCILE_DAYS = int(os.getenv("ROLLUP_NIGHTLY_RECONCILE_DAYS", "7"))
+
+
+def nightly_due(conn) -> bool:
+    """Past the nightly hour (IST) and no successful nightly run yet today."""
+    with conn.cursor() as cur:
+        cur.execute(
+            f"""
+            SELECT extract(hour FROM now() AT TIME ZONE '{_TZ}') >= %s
+               AND NOT EXISTS (SELECT 1 FROM analytics.rollup_runs
+                               WHERE mode = 'nightly' AND status = 'ok'
+                                 AND (started_at AT TIME ZONE '{_TZ}')::date
+                                     = (now() AT TIME ZONE '{_TZ}')::date)
+            """,
+            (NIGHTLY_HOUR_IST,),
+        )
+        due = cur.fetchone()[0]
+    conn.commit()
+    return bool(due)
+
+
+def run_nightly(conn) -> dict:
+    out = {"reconcile": run_reconcile(conn, NIGHTLY_RECONCILE_DAYS)}
+    out["verify"] = run_verify(conn, fix=True)
+    return out
+
+
 def status(conn) -> list[dict]:
     with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
         cur.execute("SELECT source, synced_upto, backfilled_at, last_success_at, last_error, "
@@ -821,6 +856,7 @@ def main(argv: list[str] | None = None) -> int:
     rc.add_argument("--days", type=int, default=7)
     v = sub.add_parser("verify")
     v.add_argument("--fix", action="store_true")
+    sub.add_parser("nightly")   # reconcile --days N + verify --fix (run does this daily)
     args = p.parse_args(argv)
 
     conn = connect()
@@ -839,6 +875,8 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(_with_run(conn, "reconcile", lambda: run_reconcile(conn, args.days))))
         elif args.cmd == "verify":
             print(json.dumps(_with_run(conn, "verify", lambda: run_verify(conn, args.fix))))
+        elif args.cmd == "nightly":
+            print(json.dumps(_with_run(conn, "nightly", lambda: run_nightly(conn)), default=str))
         elif args.cmd == "run":
             while True:
                 t0 = time.monotonic()
@@ -846,6 +884,15 @@ def main(argv: list[str] | None = None) -> int:
                     res = _with_run(conn, "incremental", lambda: run_incremental(conn).__dict__)
                     logger.info("pass: rows=%s families=%s failed=%s",
                                 res["rows"], sorted(res["families"]), res["failed"])
+                    if nightly_due(conn):
+                        try:
+                            out = _with_run(conn, "nightly", lambda: run_nightly(conn))
+                            logger.info("nightly: drift=%s purged=%s failed=[]",
+                                        out["verify"]["drift"], out["reconcile"]["facts_purged"])
+                        except psycopg2.OperationalError:
+                            raise
+                        except Exception as e:  # noqa: BLE001 — retried on the next pass
+                            logger.error("nightly: failed=['nightly'] (%s)", e)
                 except psycopg2.OperationalError as e:
                     logger.error("connection lost (%s); reconnecting", e)
                     try:
