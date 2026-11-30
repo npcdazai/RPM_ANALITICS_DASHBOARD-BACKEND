@@ -14,25 +14,18 @@ def _rollup_or_live(rows, sql: str):
     return rows if rows is not None else run_query(sql)
 
 
-_SQL_PENDING_DISB = "SELECT COUNT(*) AS pending FROM lending_loan_disbursements WHERE status = 'pending'"
-
-
 def _kpis_from_rollups() -> dict | None:
-    """All-platform KPIs from the rollups (same filters as the live query:
-    signups/kyc are whole-table, fees = af_paid, disbursements = disbursed).
-    `pending` has no rollup and is read live from the small disbursements
-    table. None when any rollup is not ready."""
-    users = rollups.total_count("signups")
-    kyc = rollups.total_count("kyc_profiles")
-    fees = rollups.fees_agg()
-    disb = rollups.disb_kpi_agg()
-    if users is None or kyc is None or fees is None or disb is None:
+    """All-platform KPIs from rollups.headline_totals() (one query: rollup
+    days + live tail, same filters as the live query below; `pending` has no
+    date and is counted live inside it). None when the rollups are not ready."""
+    t = rollups.headline_totals()
+    if t is None:
         return None
     return {
-        "total_signups": users[0]["cnt"], "total_kyc": kyc[0]["cnt"],
-        "total_fees": fees[0]["cnt"], "total_fees_amt": fees[0]["total"],
-        "total_disb": disb[0]["cnt"], "total_disb_amt": disb[0]["gross"], "total_net": disb[0]["net"],
-        "pending": run_query(_SQL_PENDING_DISB)[0]["pending"],
+        "total_signups": t["signups"], "total_kyc": t["kyc"],
+        "total_fees": t["fees"], "total_fees_amt": t["fees_amount"],
+        "total_disb": t["disbursed"], "total_disb_amt": t["disbursed_amount"],
+        "total_net": t["disbursed_amount2"], "pending": t["pending"],
     }
 
 

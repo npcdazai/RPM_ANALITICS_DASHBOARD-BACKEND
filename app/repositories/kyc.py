@@ -35,8 +35,18 @@ def fetch_monthly_kyc() -> list[dict]:
 
 
 def fetch_total_users() -> int:
-    return _rollup_or_live(rollups.total_count("signups"), _SQL_TOTAL_USERS)[0]["cnt"]
+    t = rollups.headline_totals()
+    return t["signups"] if t else run_query(_SQL_TOTAL_USERS)[0]["cnt"]
+
+
+def fetch_user_kyc_totals() -> tuple[int, int]:
+    """(total users, total KYC) from ONE headline query (same snapshot)."""
+    t = rollups.headline_totals()
+    if t:
+        return t["signups"], t["kyc"]
+    return run_query(_SQL_TOTAL_USERS)[0]["cnt"], run_query(_SQL_TOTAL_KYC)[0]["cnt"]
 
 
 def fetch_total_kyc() -> int:
-    return _rollup_or_live(rollups.total_count("kyc_profiles"), _SQL_TOTAL_KYC)[0]["cnt"]
+    t = rollups.headline_totals()
+    return t["kyc"] if t else run_query(_SQL_TOTAL_KYC)[0]["cnt"]

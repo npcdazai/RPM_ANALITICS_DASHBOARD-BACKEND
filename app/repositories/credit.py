@@ -134,7 +134,8 @@ def fetch_stats() -> dict:
 
 
 def fetch_bureau_total() -> int:
-    return _rollup_or_live(rollups.total_count("credit_all"), _SQL_BUREAU_TOTAL)[0]["cnt"]
+    t = rollups.headline_totals()
+    return t["bureau"] if t else run_query(_SQL_BUREAU_TOTAL)[0]["cnt"]
 
 
 def fetch_score_buckets() -> list[dict]:

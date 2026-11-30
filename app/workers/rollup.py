@@ -122,7 +122,7 @@ SPECS: tuple[MetricSpec, ...] = (
                cnt_a="COUNT(*) FILTER (WHERE score >= 700)",
                cnt_b="COUNT(*) FILTER (WHERE score < 700)"),
     # Every bureau pull, scored or not: the exact whole-table total behind
-    # /credit's bureau count (rollups.total_count("credit_all")).
+    # /credit's bureau count (rollups.headline_totals()["bureau"]).
     MetricSpec("credit_all", "kyc_credit_scores", "fetched_at", "credit"),
     MetricSpec("utm_source", "journey_workflow_utm", "utm_timestamp", "utm",
                dim1="COALESCE(NULLIF(TRIM(utm_source), ''), 'Direct')",

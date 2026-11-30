@@ -88,7 +88,8 @@ def fetch_detail() -> list[dict]:
 
 
 def fetch_total_signups() -> int:
-    return _rollup_or_live(rollups.total_count("signups"), _SQL_TOTAL_SIGNUPS)[0]["cnt"]
+    t = rollups.headline_totals()
+    return t["signups"] if t else run_query(_SQL_TOTAL_SIGNUPS)[0]["cnt"]
 
 
 def fetch_fees_agg() -> dict:

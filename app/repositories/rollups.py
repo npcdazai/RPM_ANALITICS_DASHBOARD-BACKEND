@@ -149,6 +149,48 @@ HEADLINE_KPIS: dict[str, tuple] = {
 }
 
 
+def _headline_sql() -> str:
+    cut_ts = f"((SELECT d FROM c)::timestamp AT TIME ZONE '{TZ}')"
+    metrics = ", ".join(f"'{k[0]}'" for k in HEADLINE_KPIS.values())
+    cols, tails = [], []
+    for name, (metric, src, col, where, sums) in HEADLINE_KPIS.items():
+        live = ", ".join([f"count(*) AS n"] + [f"COALESCE(SUM({le}), 0) AS {rc}" for rc, le in sums])
+        tails.append(f"(SELECT {live} FROM {src} WHERE ({where}) AND {col} >= {cut_ts}) t_{name}")
+        cols.append(f"COALESCE((SELECT cnt FROM r WHERE metric = '{metric}'), 0)::bigint + t_{name}.n AS {name}")
+        for rc, _ in sums:
+            cols.append(f"COALESCE((SELECT {rc} FROM r WHERE metric = '{metric}'), 0) + t_{name}.{rc} "
+                        f"AS {name}_{rc}")
+    return f"""
+        WITH c AS (SELECT {TAIL_CUTOFF_DAY} AS d),
+        r AS (
+            SELECT metric, SUM(cnt) AS cnt, SUM(amount) AS amount, SUM(amount2) AS amount2
+            FROM analytics.daily_metrics, c
+            WHERE metric IN ({metrics}) AND day < c.d
+            GROUP BY metric
+        )
+        SELECT {", ".join(cols)},
+               (SELECT count(*) FROM lending_loan_disbursements WHERE status = 'pending') AS pending
+        FROM c, {", ".join(tails)}"""
+
+
+_HEADLINE_SQL = _headline_sql()
+
+
+def headline_totals() -> dict | None:
+    """All headline totals in ONE query, exact: rollup days before the cutoff
+    + live tail since it (see TAIL_CUTOFF_DAY), plus the live pending count.
+    Keys: signups, kyc, bureau, fees, fees_amount, disbursed,
+    disbursed_amount, disbursed_amount2 (net), pending. None (caller serves
+    live SQL) unless every source rollup is backfilled and fresh."""
+    if not ready(*{k[1] for k in HEADLINE_KPIS.values()}):
+        return None
+    try:
+        return run_query(_HEADLINE_SQL)[0]
+    except psycopg2.Error as e:
+        logger.warning("headline totals rollup read failed (%s) — serving live", e)
+        return None
+
+
 def _q(metric: str, sql: str, params: dict | None = None):
     if not ready(METRIC_SOURCE[metric]):
         return None
@@ -173,16 +215,6 @@ def monthly_count(metric: str, cnt_alias: str = "cnt"):
         SELECT {_MONTH} AS month, SUM(cnt)::bigint AS {cnt_alias}
         FROM analytics.daily_metrics WHERE metric = %(m)s
         GROUP BY 1 ORDER BY 1""")
-
-
-def total_count(metric: str, cnt_alias: str = "cnt"):
-    """`SELECT COUNT(*) AS <alias> FROM <source>` (whole table, exact) read from
-    the rollup instead of scanning the source. Exact only for metrics whose
-    spec has no WHERE filter and whose date column holds no NULLs (rows with a
-    NULL date are not bucketed); `verify` reports any monthly drift."""
-    return _q(metric, f"""
-        SELECT COALESCE(SUM(cnt), 0)::bigint AS {cnt_alias}
-        FROM analytics.daily_metrics WHERE metric = %(m)s""")
 
 
 def months_list(metric: str):

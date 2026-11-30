@@ -14,8 +14,7 @@ from app.utils.serializers import serialize_rows as _serialize
 
 def kpis() -> dict:
     """Backs /kpis; also called by summary()."""
-    total_users = repo.fetch_total_users()
-    total_kyc = repo.fetch_total_kyc()
+    total_users, total_kyc = repo.fetch_user_kyc_totals()
     kyc_rate = (total_kyc / total_users * 100) if total_users > 0 else 0
     not_started = total_users - total_kyc
     return {
