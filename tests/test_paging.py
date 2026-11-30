@@ -66,28 +66,32 @@ def test_where_sql_escapes_like_wildcards():
     assert PG.where_sql(SPEC, PG.PageReq(q=""), {}) == "TRUE"
 
 
-def test_paged_query_sql_and_total():
+def test_paged_query_sql_and_has_next():
+    """No count: fetches page_size + 1 rows; the extra row only sets has_next."""
     seen = []
 
     def run(sql, params):
         seen.append((sql, params))
-        return [{"id": 3, "_pg_total": 41}, {"id": 2, "_pg_total": 41}]
+        return [{"id": i} for i in range(11)]
     out = PG.paged_query("SELECT * FROM t", {"a": 1}, SPEC, PG.PageReq(page=2, page_size=10, sort="name",
                                                                            dir="asc", q="bob"), run=run)
     sql, params = seen[0]
-    assert "COUNT(*) OVER ()" in sql and "ORDER BY x.name ASC NULLS LAST, x.id ASC" in sql
-    assert params["_pg_lim"] == 10 and params["_pg_off"] == 10 and params["a"] == 1 and params["_pg_q"] == "%bob%"
-    assert out["total"] == 41 and out["rows"] == [{"id": 3}, {"id": 2}] and out["has_next"]
+    assert "COUNT(" not in sql and "ORDER BY x.name ASC NULLS LAST, x.id ASC" in sql
+    assert params["_pg_lim"] == 11 and params["_pg_off"] == 10 and params["a"] == 1 and params["_pg_q"] == "%bob%"
+    assert out["rows"] == [{"id": i} for i in range(10)] and out["has_next"] and out["has_previous"]
+    assert out["total"] is None and out["pages"] is None and len(seen) == 1
 
 
-def test_paged_query_past_the_end_counts_separately():
+def test_paged_query_last_page_and_past_the_end():
     calls = []
 
     def run(sql, params):
         calls.append(sql)
-        return [] if len(calls) == 1 else [{"n": 7}]
-    out = PG.paged_query("SELECT * FROM t", {}, SPEC, PG.PageReq(page=9, page_size=10, sort="day"), run=run)
-    assert out["rows"] == [] and out["total"] == 7 and not out["has_next"] and len(calls) == 2
+        return [{"id": 1}, {"id": 2}] if len(calls) == 1 else []
+    last = PG.paged_query("SELECT * FROM t", {}, SPEC, PG.PageReq(page=3, page_size=10, sort="day"), run=run)
+    assert last["rows"] == [{"id": 1}, {"id": 2}] and not last["has_next"]
+    past = PG.paged_query("SELECT * FROM t", {}, SPEC, PG.PageReq(page=9, page_size=10, sort="day"), run=run)
+    assert past["rows"] == [] and past["total"] is None and not past["has_next"] and len(calls) == 2
 
 
 ROWS = [{"id": i, "name": n, "amount": a} for i, (n, a) in enumerate(

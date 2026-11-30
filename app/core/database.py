@@ -271,30 +271,36 @@ def _acquire():
             time.sleep(_ACQUIRE_POLL)
 
 
-def run_query(sql: str, params=None, use_cache: bool = True) -> list[dict]:
+def run_query(sql: str, params=None, use_cache: bool = True, *, serial: bool = False) -> list[dict]:
     """Execute a read-only SELECT and return a list of dicts.
 
     Always hits the database — result caching now happens at the endpoint layer
     (app/core/cache.py). `use_cache` is accepted for backward compatibility with
     existing call sites but is ignored.
+
+    `serial=True` runs the statement with parallel workers disabled (SET LOCAL,
+    so only this statement's transaction is affected). Used for LIMIT-paged
+    record lists, where the planner otherwise prefers a parallel full scan of
+    a table far larger than shared_buffers over a cached bitmap scan
+    (Leads: 0.35 s serial vs 5.2 s parallel on production, 2026-11-30).
     """
     if not sql.strip().upper().startswith(("SELECT", "WITH")):
         raise ValueError("Only SELECT queries are allowed.")
     try:
-        return _run_query_once(sql, params)
+        return _run_query_once(sql, params, serial)
     except _DeadConnection as dead:
         # A pooled connection the server dropped between uses (restart, idle
         # kill). This is a read-only SELECT, so running it once more on a new
         # connection is safe. A timeout or SQL error never gets here.
         logger.warning("Read connection was dead (%s); retrying once on a new connection", dead.__cause__)
-        return _run_query_once(sql, params)
+        return _run_query_once(sql, params, serial)
 
 
 class _DeadConnection(Exception):
     """The connection itself failed (it is closed now), not the statement."""
 
 
-def _run_query_once(sql: str, params=None) -> list[dict]:
+def _run_query_once(sql: str, params=None, serial: bool = False) -> list[dict]:
     pool = _get_pool()
     conn = _acquire()
     _report_pool("read", pool)
@@ -303,6 +309,9 @@ def _run_query_once(sql: str, params=None) -> list[dict]:
     started = time.perf_counter()
     try:
         with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            if serial:
+                # Transaction-scoped; the rollback in `finally` resets it.
+                cur.execute("SET LOCAL max_parallel_workers_per_gather = 0")
             cur.execute(sql, params)
             rows = cur.fetchall()
         metrics.observe_query("read", sql, time.perf_counter() - started, len(rows), caller)

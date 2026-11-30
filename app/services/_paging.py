@@ -15,6 +15,12 @@ Response (`envelope`)
     {rows, total, page, page_size, pages, offset, limit, has_next, has_previous,
      sort, dir, q}
 
+    Database-paged tables (paged_query) do NOT count the matching rows:
+    `total` and `pages` are null and `has_next` comes from fetching one row
+    more than the page (LIMIT n+1). Counting meant materialising and sorting
+    the whole filtered set on every page request. Lists computed in Python
+    (paged_rows) know their length for free and still return it.
+
 Ordering is always `<sort column> <dir> NULLS LAST, <unique tiebreak>`, so the
 order is total and deterministic: consecutive pages never repeat or skip a row
 while the underlying data does not change. Sort keys are whitelisted (mapped to
@@ -102,11 +108,17 @@ def parse(q: Mapping, spec: TableSpec) -> PageReq:
     return PageReq(page=page, page_size=size, sort=sort, dir=d, q=text)
 
 
-def envelope(rows: list, total: int, req: PageReq) -> dict:
-    pages = max(1, -(-total // req.page_size))
+def envelope(rows: list, total: int | None, req: PageReq, has_next: bool | None = None) -> dict:
+    """`total=None` = not counted (pages is then null too); pass `has_next`."""
+    if total is None:
+        pages = None
+        has_next = bool(has_next)
+    else:
+        pages = max(1, -(-total // req.page_size))
+        has_next = req.offset + len(rows) < total
     return {"rows": rows, "total": total, "page": req.page, "page_size": req.page_size, "pages": pages,
             "offset": req.offset, "limit": req.limit,
-            "has_next": req.offset + len(rows) < total, "has_previous": req.page > 1,
+            "has_next": has_next, "has_previous": req.page > 1,
             "sort": req.sort, "dir": req.dir, "q": req.q}
 
 
@@ -130,30 +142,32 @@ def where_sql(spec: TableSpec, req: PageReq, params: dict) -> str:
 
 
 def paged_query(base_sql: str, params: dict, spec: TableSpec, req: PageReq,
-                run: Callable = run_query) -> dict:
+                run: Callable = run_query, ctes: str = "") -> dict:
     """Page `base_sql` (a SELECT, wrapped as `x`) in the database:
-    filter (q) → ORDER BY (sort, tiebreak) → LIMIT/OFFSET, with the filtered
-    total from a window count. One statement; a second COUNT only when the
-    requested page is past the end."""
+    filter (q) → ORDER BY (sort, tiebreak) → LIMIT/OFFSET. One statement and
+    no count: it fetches page_size + 1 rows, and the extra row (dropped) only
+    says whether a next page exists. total / pages are null."""
     if req.sort is None:
         req = PageReq(page=req.page, page_size=req.page_size, sort=spec.default_sort,
                       dir=spec.default_dir, q=req.q)
     p = dict(params)
     where = where_sql(spec, req, p)
-    p["_pg_lim"], p["_pg_off"] = req.limit, req.offset
-    rows = run(f"""
-        SELECT x.*, COUNT(*) OVER () AS _pg_total
+    p["_pg_lim"], p["_pg_off"] = req.limit + 1, req.offset
+    # CTEs go at the top level, never inside `(...) x`: a subquery with its
+    # own WITH is not flattened, so ORDER BY ... LIMIT could never use an
+    # index that matches the order and always sorted the whole filtered set.
+    sql = f"""
+        {f"WITH {ctes}" if ctes else ""}
+        SELECT x.*
         FROM ({base_sql}) x
         WHERE {where}
         ORDER BY {order_sql(spec, req)}
-        LIMIT %(_pg_lim)s OFFSET %(_pg_off)s""", p)
-    if rows:
-        total = int(rows[0]["_pg_total"])
-    else:
-        total = int(run(f"SELECT COUNT(*) AS n FROM ({base_sql}) x WHERE {where}", p)[0]["n"])
-    for r in rows:
-        r.pop("_pg_total", None)
-    return envelope(rows, total, req)
+        LIMIT %(_pg_lim)s OFFSET %(_pg_off)s"""
+    # Without a window count the planner tends to pick a parallel full scan
+    # for these top-N sorts; run serially (see run_query's `serial`).
+    rows = run_query(sql, p, serial=True) if run is run_query else run(sql, p)
+    has_next = len(rows) > req.limit
+    return envelope(rows[:req.limit], None, req, has_next=has_next)
 
 
 def paged_rows(rows: list[dict], spec: TableSpec, req: PageReq) -> dict:

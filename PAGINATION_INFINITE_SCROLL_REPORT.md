@@ -16,10 +16,12 @@ Date: 25-Nov-2026 · Backend: `QuickMoney_Backend_CMS_Revamp` · Frontend: `Quic
 | `format=csv` | (intel tables) stream every matching row as CSV instead of one page |
 
 Response: `{rows, total, page, page_size, pages, offset, limit, has_next, has_previous, sort, dir, q}`.
+For database-paged tables `total` and `pages` are `null` (not counted, see §8); lists computed in
+Python still report them.
 
 **Database-level paging.** The table's SELECT is wrapped as
-`… WHERE <search> ORDER BY <sort> <dir> NULLS LAST, <unique tiebreak> LIMIT … OFFSET …`
-and the filtered total comes from `COUNT(*) OVER ()` in the same statement. The unique tiebreak
+`… WHERE <search> ORDER BY <sort> <dir> NULLS LAST, <unique tiebreak> LIMIT page_size + 1 OFFSET …`;
+the extra row is dropped and only sets `has_next` (no `COUNT(*) OVER ()` since 2026-11-30, §8). The unique tiebreak
 makes the order total, so consecutive pages can neither repeat nor skip a row. Sort keys map to SQL
 expressions through a whitelist and are never interpolated from the request.
 
@@ -152,7 +154,7 @@ No business logic or calculation changed. Every default order reproduces the pre
 | Admin users / audit | n/a | 0.28 s / 0.18 s |
 
 - **Smaller payloads:** `/campaign/summary` no longer ships 1,047 campaign rows to the browser, and the repeat page embeds 25 rows instead of 300.
-- **One statement per page:** rows and total come together (`COUNT(*) OVER ()`); a second COUNT runs only past the end. No N+1: phones for the Lead explorer are fetched once per page.
+- **One statement per page:** ~~rows and total come together (`COUNT(*) OVER ()`)~~ superseded by §8: no count at all, `LIMIT n+1` for `has_next`. No N+1: phones for the Lead explorer are fetched once per page.
 - **No extra request on first render:** page 1 for the repeat and campaigns tables is cut from the list the page already computes, in the same order as the SQL path (verified equal).
 - **Indexes:** the existing ones on `journey_facts` cover the default sorts; no new index was justified by the measurements.
 
@@ -207,3 +209,40 @@ The 11 scenarios ran under plain Node with a minimal `describe/it/expect` shim, 
   - NPA daily grain (all history)
 - **Offset paging** costs O(offset) on very deep pages. The Lead explorer at 35k journeys is ~0.5 s per page today. Keyset paging per sort column would be the next step if it grows a lot.
 - **Lead explorer search** stays page-level, because it also drives the "Matching journeys" KPI. The table has no second search box.
+
+## 8. Update 2026-11-30: database-paged tables no longer count rows
+
+**Why.** `COUNT(*) OVER ()` made every page request (scroll, sort, search, next page) materialise and
+sort the whole filtered set just to report "of N". Pagination now only needs to know whether a next
+page exists.
+
+**Contract change.**
+- `paged_query` fetches `page_size + 1` rows; `has_next` = the extra row exists. `total` and `pages`
+  are `null`. Past the end returns `[]` with `has_next: false` (no second COUNT).
+- `paged_rows` (lists computed in Python: NPA, allocation history, embedded page 1 of repeat/campaigns)
+  keeps `total`/`pages`: the length is free there.
+- Paged statements run with `max_parallel_workers_per_gather = 0` (`run_query(serial=True)`, `SET LOCAL`).
+  Without the window count the planner preferred a parallel full scan of `analytics.journey_facts`
+  (1.2 GB, read from disk) over the cached bitmap scan: Lead explorer page went 0.80 s → **5.19 s**
+  before this; 0.31 s with it.
+- `paged_query(..., ctes=...)` puts CTEs at the top level. A `WITH` inside the wrapped `(…) x` subquery
+  stops Postgres flattening it, so an index matching the ORDER BY could never be used.
+- Lead explorer: the **"Matching journeys" KPI stays exact**, computed once per page payload by
+  `intel_leads.matching_count` (plain `COUNT(*)`, 66 ms for a month); table paging never counts. The
+  legacy `after=` cursor request is unchanged.
+- Migration `017_journey_facts_leads_order_index.sql` (**written, not applied**) adds
+  `(signup_at DESC NULLS LAST, journey_id DESC)` so the Lead explorer's default order can stop after
+  `page_size + 1` rows instead of sorting the date window.
+
+**Measured on production (read-only EXPLAIN ANALYZE, warm, November 2026 filter).**
+
+| Request | Before | After (017 not applied) |
+|---|---|---|
+| Lead explorer page payload (page 1 + KPI) | 804 ms | 378 ms (312 + 66) |
+| Lead explorer scroll / sort (page 3, by AF date) | 816 ms | 315 ms |
+| Admin audit page 1 | 0.3 ms | 0.2 ms |
+
+**UI.** When `total` is null the footer shows "Showing a–b · Page x" with First / Prev / Next (no page
+numbers, no Last); the table bottom says "End of list"; the section header shows the loaded count with
+"+" while more pages exist; CSV is enabled whenever rows are shown; Audit and Users headers omit the
+count. Tables whose endpoint still reports a total look exactly as before.

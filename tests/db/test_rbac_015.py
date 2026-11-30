@@ -162,7 +162,7 @@ def test_permission_and_module_gates(env):
 def test_users_list_search_paging(env):
     c, adm = env["client"], env["admin"]
     r = c.get("/api/auth/admin/users?search=asha&page=1&page_size=10", headers=_h(adm)).json()
-    assert r["total"] == 1 and r["rows"][0]["email"] == "asha@example.com"
+    assert len(r["rows"]) == 1 and not r["has_next"] and r["rows"][0]["email"] == "asha@example.com"
     assert "password_hash" not in r["rows"][0]
     all_ = c.get("/api/auth/admin/users?page_size=10&sort=username&dir=asc", headers=_h(adm)).json()
     assert [u["username"] for u in all_["rows"]] == ["admin", "asha@example.com", "viewer1"]

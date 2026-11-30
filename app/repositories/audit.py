@@ -56,7 +56,7 @@ _SQL_BASE = """
 
 def page(spec, req, *, action_prefix=None, actor=None, outcome=None, since=None) -> dict:
     """One page of the audit log on the shared paging contract
-    (app/services/_paging.py), same filters as list_recent, with a total."""
+    (app/services/_paging.py), same filters as list_recent (no total)."""
     from app.services import _paging as PG
     try:
         return PG.paged_query(_SQL_BASE, {"action_prefix": action_prefix, "actor": actor,

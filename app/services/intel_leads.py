@@ -106,8 +106,8 @@ def table_page(f: dict, req: PG.PageReq) -> dict:
     cte = I.enriched_cte(f, rules, b, where=_scope(f, b, f["basis"]))
     sel = ", ".join(c if c != "disbursed_at" else "CASE WHEN disbursed THEN disbursed_at END AS disbursed_at"
                     for c in PAGE_COLS)
-    base = f"WITH {cte} SELECT {sel}, journey_id AS _id, user_id FROM _e"
-    out = PG.paged_query(base, b.params, TABLE_SPEC, req, run=run_query)
+    base = f"SELECT {sel}, journey_id AS _id, user_id FROM _e"
+    out = PG.paged_query(base, b.params, TABLE_SPEC, req, run=run_query, ctes=cte)
     phones = _phones([r["user_id"] for r in out["rows"]])
     rows = []
     for r in out["rows"]:
@@ -119,13 +119,24 @@ def table_page(f: dict, req: PG.PageReq) -> dict:
     return out
 
 
+def matching_count(f: dict) -> int:
+    """The "Matching journeys" KPI: an exact count of the journeys the table
+    pages through (same filters and search). A reported metric, so it is
+    counted once per page payload; paging requests themselves never count."""
+    f = dict(f, q=(f.get("q") or "").strip())
+    b = I.Binder(I.base_params(f))
+    cte = I.enriched_cte(f, R.current(), b, where=_scope(f, b, f["basis"]))
+    return int(run_query(f"WITH {cte} SELECT COUNT(*) AS n FROM _e", b.params)[0]["n"])
+
+
 def page(f: dict) -> dict:
     if not f.get("after"):
         size = PG.snap_size(int(f.get("limit") or PG.DEFAULT_PAGE_SIZE))
         first = table_page(f, PG.PageReq(page=1, page_size=size, sort=TABLE_SPEC.default_sort,
                                           dir=TABLE_SPEC.default_dir, q=(f.get("q") or "").strip()))
-        return {"total": first["total"], "page": 1, "next_after": None,
-                "kpis": [I.kpi("Matching journeys", first["total"])],
+        total = matching_count(f)
+        return {"total": total, "page": 1, "next_after": None,
+                "kpis": [I.kpi("Matching journeys", total)],
                 "sections": [I.paged_table("Journeys", TABLE_COLS, first, TABLE_ID, TABLE_SPEC,
                                            search_param="q")]}
     # Legacy keyset request (`after=` cursor) — unchanged for existing callers.
