@@ -14,6 +14,24 @@ def _rollup_or_live(rows, sql: str):
     return rows if rows is not None else run_query(sql)
 
 
+def repeat_fee_expr(b: str = "b") -> str:
+    """1 when the paid, confirmed assessment fee `b` is NOT the user's first,
+    else 0. Same meaning as the former
+        ROW_NUMBER() OVER (PARTITION BY user_id ORDER BY processing_fee_paid_at) <> 1
+    but evaluated only for the rows a query reports (an indexed lookup on
+    user_id) instead of ranking every paid fee in history (~165k rows sorted
+    per request). Ties on processing_fee_paid_at, which the window broke
+    arbitrarily, now go to the lower kyc_id."""
+    return f"""CASE WHEN EXISTS (
+            SELECT 1 FROM billing_assessment_fees e
+            WHERE e.user_id = {b}.user_id
+              AND e.assessment_fee_confirmed = true
+              AND e.processing_fee_paid_at IS NOT NULL
+              AND (e.processing_fee_paid_at < {b}.processing_fee_paid_at
+                   OR (e.processing_fee_paid_at = {b}.processing_fee_paid_at AND e.kyc_id < {b}.kyc_id))
+        ) THEN 1 ELSE 0 END"""
+
+
 def _kpis_from_rollups() -> dict | None:
     """All-platform KPIs from rollups.headline_totals() (one query: rollup
     days + live tail, same filters as the live query below; `pending` has no
@@ -217,12 +235,12 @@ def fetch_platform_summary(d_su: str, d_rep: str, fee_lo: str, fee_hi: str) -> d
                 b.kyc_id,
                 b.assessment_fee_amount AS payable_amount,
                 b.processing_fee_paid_at AS transaction_date,
-                CASE WHEN ROW_NUMBER() OVER (
-                    PARTITION BY b.user_id ORDER BY b.processing_fee_paid_at
-                ) = 1 THEN 0 ELSE 1 END AS repeat_count
+                {repeat_fee_expr("b")} AS repeat_count
             FROM billing_assessment_fees b
             WHERE b.assessment_fee_confirmed = true
               AND b.processing_fee_paid_at IS NOT NULL
+              AND b.processing_fee_paid_at >= {fee_lo}
+              AND b.processing_fee_paid_at < {fee_hi}
         ),
         _fee_win AS (
             SELECT r.repeat_count, r.payable_amount, p.platform
@@ -255,7 +273,7 @@ def fetch_platform_summary(d_su: str, d_rep: str, fee_lo: str, fee_hi: str) -> d
                 d.disbursed_at,
                 ROW_NUMBER() OVER (
                     PARTITION BY l.customer_id
-                    ORDER BY d.disbursed_at ASC
+                    ORDER BY d.disbursed_at ASC, d.loan_id ASC   -- deterministic on ties
                 ) AS rn
             FROM lending_loan_disbursements d
             JOIN lending_loans l ON l.loan_id = d.loan_id

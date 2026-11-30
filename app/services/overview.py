@@ -87,21 +87,18 @@ def today(platform: str) -> dict:
             COALESCE(SUM(amt) FILTER (WHERE d = 1 AND is_repeat = 0), 0) AS yesterday_fees_first_amt,
             COALESCE(SUM(amt) FILTER (WHERE d = 1 AND is_repeat = 1), 0) AS yesterday_fees_repeat_amt
         FROM (
-            SELECT amt, is_repeat,
-                   CASE WHEN pdate = CURRENT_DATE THEN 0 ELSE 1 END AS d
-            FROM (
-                SELECT
-                    b.assessment_fee_amount AS amt,
-                    b.processing_fee_paid_at::date AS pdate,
-                    CASE WHEN ROW_NUMBER() OVER (
-                        PARTITION BY b.user_id ORDER BY b.processing_fee_paid_at
-                    ) = 1 THEN 0 ELSE 1 END AS is_repeat
-                FROM billing_assessment_fees b
-                WHERE b.assessment_fee_confirmed = true
-                  AND b.processing_fee_paid_at IS NOT NULL
-                  {pf_uid}
-            ) allf
-            WHERE pdate >= CURRENT_DATE - 1
+            -- Only the two reported days are read; first/repeat is an indexed
+            -- per-row check (repo.repeat_fee_expr) instead of ranking every
+            -- paid fee in history. The platform filter is per user, so it
+            -- never splits one user's fees.
+            SELECT b.assessment_fee_amount AS amt,
+                   {repo.repeat_fee_expr("b")} AS is_repeat,
+                   CASE WHEN b.processing_fee_paid_at::date = CURRENT_DATE THEN 0 ELSE 1 END AS d
+            FROM billing_assessment_fees b
+            WHERE b.assessment_fee_confirmed = true
+              AND b.processing_fee_paid_at IS NOT NULL
+              AND b.processing_fee_paid_at >= (CURRENT_DATE - 1)   -- = ::date >= CURRENT_DATE - 1, indexable
+              {pf_uid}
         ) f
     )"""
     disb_cte = f"""_disb AS (
@@ -111,7 +108,7 @@ def today(platform: str) -> dict:
             d.disbursed_at,
             ROW_NUMBER() OVER (
                 PARTITION BY l.customer_id
-                ORDER BY d.disbursed_at ASC
+                ORDER BY d.disbursed_at ASC, d.loan_id ASC   -- deterministic on ties
             ) AS rn
         FROM lending_loan_disbursements d
         JOIN lending_loans l ON l.loan_id = d.loan_id
