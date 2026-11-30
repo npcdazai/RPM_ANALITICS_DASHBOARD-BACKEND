@@ -122,8 +122,8 @@ def _seed(cur) -> dict:
     report["admin_grants_added"] = cur.rowcount
 
     # 3. bootstrap admin when there are no users at all
-    cur.execute("SELECT COUNT(*) FROM qcm.app_users")
-    if cur.fetchone()[0] == 0:
+    cur.execute("SELECT EXISTS (SELECT 1 FROM qcm.app_users)")
+    if not cur.fetchone()[0]:
         if BOOTSTRAP_ADMIN_EMAIL and BOOTSTRAP_ADMIN_PASSWORD:
             cur.execute("""INSERT INTO qcm.app_users (username, email, name, password_hash, password_set,
                                                       role, created_by)

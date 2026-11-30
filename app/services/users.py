@@ -75,7 +75,10 @@ def change_role(
     if actor_id == target["id"] and role != "superadmin":
         _guard_last_superadmin(target["id"], "refusing to demote the only superadmin")
 
-    users_repo.update_role(user_id, role)
+    # The repo re-checks under a row lock in the same transaction as the
+    # write (0 rows = a concurrent change made this the last superadmin).
+    if not users_repo.update_role(user_id, role) and role != "superadmin":
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "refusing to demote the only superadmin")
     auth_cache.invalidate_user(target["username"])
     audit.write(
         "admin.user.role_changed",
@@ -151,7 +154,9 @@ def set_disabled(
     if disabled and target["role"] == "superadmin":
         _guard_last_superadmin(user_id, "refusing to disable the only superadmin")
 
-    users_repo.set_disabled(user_id, disabled)
+    # Atomic re-check under a row lock (see app_users._guarded_update).
+    if not users_repo.set_disabled(user_id, disabled) and disabled:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "refusing to disable the only superadmin")
     auth_cache.invalidate_user(target["username"])
     audit.write(
         "admin.user.disabled",

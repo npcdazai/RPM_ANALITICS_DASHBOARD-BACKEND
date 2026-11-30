@@ -557,11 +557,11 @@ def incremental_facts(conn) -> tuple[int, bool]:
         since = wm["synced_upto"] - timedelta(seconds=OVERLAP_SECONDS)
     with conn.cursor() as cur:
         cur.execute(_AFFECTED_SQL, {"since": since})
-        cur.execute("SELECT count(*) FROM _aff_wf")
-        n_aff = cur.fetchone()[0]
+        cur.execute("SELECT EXISTS (SELECT 1 FROM _aff_wf)")
+        any_affected = cur.fetchone()[0]
         changed = False
         inserted = 0
-        if n_aff:
+        if any_affected:
             before = _facts_checksum(cur, "_aff_wf")
             cur.execute("DELETE FROM analytics.journey_facts WHERE journey_id IN "
                         "(SELECT workflow_id FROM _aff_wf)")

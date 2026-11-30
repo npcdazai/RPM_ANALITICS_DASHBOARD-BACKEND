@@ -17,7 +17,7 @@ from typing import Optional
 
 import psycopg2
 
-from app.core.database import run_query, run_write
+from app.core.database import run_query, run_write, run_write_tx
 
 
 logger = logging.getLogger("rpm.auth.users")
@@ -136,8 +136,49 @@ def fetch_by_id(user_id: int) -> Optional[dict]:
     return rows[0] if rows else None
 
 
+# ── Last-superadmin invariant ───────────────────────────────────────────────
+# A demote or disable must never leave zero active superadmins. The service
+# pre-checks with count_other_active_superadmins() for a clear 400, but that
+# read and the write are separate statements, so two concurrent requests
+# (A disables B while B disables A) could both pass it. The guarded writes
+# below close that race: in ONE transaction they lock every active superadmin
+# row (ORDER BY id, so concurrent guards queue instead of deadlocking), then
+# run the UPDATE only if another active superadmin still exists. Under READ
+# COMMITTED the UPDATE's EXISTS takes a fresh snapshot after the lock is held,
+# so it sees the other request's committed change. Returns 0 rows when the
+# guard refuses.
+
+_SQL_LOCK_ACTIVE_SUPERADMINS = """
+    SELECT id FROM qcm.app_users
+    WHERE role = 'superadmin' AND disabled_at IS NULL
+    ORDER BY id
+    FOR UPDATE
+"""
+
+# True when the row being updated is not an active superadmin, or another
+# active superadmin exists.
+_KEEPS_A_SUPERADMIN = """
+    (role <> 'superadmin' OR disabled_at IS NOT NULL
+     OR EXISTS (SELECT 1 FROM qcm.app_users o
+                WHERE o.role = 'superadmin' AND o.disabled_at IS NULL AND o.id <> %(id)s))
+"""
+
+
+def _guarded_update(set_sql: str, params: dict) -> int:
+    def tx(cur):
+        cur.execute(_SQL_LOCK_ACTIVE_SUPERADMINS)
+        cur.execute(f"UPDATE qcm.app_users SET {set_sql} WHERE id = %(id)s AND {_KEEPS_A_SUPERADMIN}",
+                    params)
+        return cur.rowcount
+    return run_write_tx(tx)
+
+
 def update_role(user_id: int, role: str) -> int:
-    return run_write(_SQL_UPDATE_ROLE, {"id": user_id, "role": role})
+    """Returns 0 (and changes nothing) when demoting `user_id` would leave no
+    active superadmin."""
+    if role == "superadmin":
+        return run_write(_SQL_UPDATE_ROLE, {"id": user_id, "role": role})
+    return _guarded_update("role = %(role)s, updated_at = NOW()", {"id": user_id, "role": role})
 
 
 def update_password(user_id: int, password_hash: str) -> int:
@@ -146,33 +187,35 @@ def update_password(user_id: int, password_hash: str) -> int:
 
 def set_disabled(user_id: int, disabled: bool) -> int:
     """`disabled=True` stamps disabled_at=NOW(); False clears it. The repo
-    layer keeps the NOW() in SQL so the timestamp matches the server clock."""
-    sql = (
-        "UPDATE qcm.app_users SET disabled_at = NOW(), updated_at = NOW() WHERE id = %(id)s"
-        if disabled
-        else "UPDATE qcm.app_users SET disabled_at = NULL, updated_at = NOW() WHERE id = %(id)s"
-    )
-    return run_write(sql, {"id": user_id})
+    layer keeps the NOW() in SQL so the timestamp matches the server clock.
+    Returns 0 (and changes nothing) when disabling `user_id` would leave no
+    active superadmin."""
+    if disabled:
+        return _guarded_update("disabled_at = NOW(), updated_at = NOW()", {"id": user_id})
+    return run_write("UPDATE qcm.app_users SET disabled_at = NULL, updated_at = NOW() WHERE id = %(id)s",
+                     {"id": user_id})
 
 
-_SQL_COUNT_ACTIVE_SUPERADMINS = """
-    SELECT COUNT(*)::int AS n
-    FROM qcm.app_users
-    WHERE role = 'superadmin'
-      AND disabled_at IS NULL
-      AND id <> %(exclude_id)s
+_SQL_OTHER_ACTIVE_SUPERADMIN_EXISTS = """
+    SELECT EXISTS (
+        SELECT 1 FROM qcm.app_users
+        WHERE role = 'superadmin'
+          AND disabled_at IS NULL
+          AND id <> %(exclude_id)s
+    ) AS n
 """
 
 
 def count_other_active_superadmins(exclude_user_id: int) -> int:
-    """How many other active superadmins exist, excluding `exclude_user_id`.
-    Used by the service layer to guard against demoting/disabling the last
-    superadmin."""
+    """1 if any other active superadmin exists (excluding `exclude_user_id`),
+    else 0. An EXISTS check, not a full count: callers only test for zero.
+    This is the service's fast pre-check; the guarded writes above enforce
+    the invariant atomically."""
     try:
-        rows = run_query(_SQL_COUNT_ACTIVE_SUPERADMINS, {"exclude_id": exclude_user_id})
+        rows = run_query(_SQL_OTHER_ACTIVE_SUPERADMIN_EXISTS, {"exclude_id": exclude_user_id})
     except psycopg2.errors.UndefinedTable:
         return 0
-    return int(rows[0]["n"]) if rows else 0
+    return 1 if rows and rows[0]["n"] else 0
 
 
 _SQL_FETCH_BY_USERNAME_ID = """
