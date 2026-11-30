@@ -51,6 +51,10 @@ FUNCS = [
     ("bre.pt_trend", bre.fetch_processing_time_trend, False),
     ("credit.monthly_trend", credit.fetch_monthly_trend, False),
     ("credit.monthly_quality", credit.fetch_monthly_quality, False),
+    ("kyc.total_users", lambda: [{"cnt": kyc.fetch_total_users()}], False),
+    ("kyc.total_kyc", lambda: [{"cnt": kyc.fetch_total_kyc()}], False),
+    ("fees.total_signups", lambda: [{"cnt": fees.fetch_total_signups()}], False),
+    ("credit.bureau_total", lambda: [{"cnt": credit.fetch_bureau_total()}], False),
     # Live SQL orders only by month (sources within a month are unordered).
     ("utm.monthly_source", utm.fetch_monthly_source, True),
 ]

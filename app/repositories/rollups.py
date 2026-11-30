@@ -117,6 +117,7 @@ METRIC_SOURCE = {
     "workflows": "journey_workflows",
     "bre": "lending_loan_bre_evaluations",
     "credit": "kyc_credit_scores",
+    "credit_all": "kyc_credit_scores",
     "utm_source": "journey_workflow_utm",
 }
 
@@ -145,6 +146,16 @@ def monthly_count(metric: str, cnt_alias: str = "cnt"):
         SELECT {_MONTH} AS month, SUM(cnt)::bigint AS {cnt_alias}
         FROM analytics.daily_metrics WHERE metric = %(m)s
         GROUP BY 1 ORDER BY 1""")
+
+
+def total_count(metric: str, cnt_alias: str = "cnt"):
+    """`SELECT COUNT(*) AS <alias> FROM <source>` (whole table, exact) read from
+    the rollup instead of scanning the source. Exact only for metrics whose
+    spec has no WHERE filter and whose date column holds no NULLs (rows with a
+    NULL date are not bucketed); `verify` reports any monthly drift."""
+    return _q(metric, f"""
+        SELECT COALESCE(SUM(cnt), 0)::bigint AS {cnt_alias}
+        FROM analytics.daily_metrics WHERE metric = %(m)s""")
 
 
 def months_list(metric: str):

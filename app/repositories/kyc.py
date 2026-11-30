@@ -35,8 +35,8 @@ def fetch_monthly_kyc() -> list[dict]:
 
 
 def fetch_total_users() -> int:
-    return run_query(_SQL_TOTAL_USERS)[0]["cnt"]
+    return _rollup_or_live(rollups.total_count("signups"), _SQL_TOTAL_USERS)[0]["cnt"]
 
 
 def fetch_total_kyc() -> int:
-    return run_query(_SQL_TOTAL_KYC)[0]["cnt"]
+    return _rollup_or_live(rollups.total_count("kyc_profiles"), _SQL_TOTAL_KYC)[0]["cnt"]
