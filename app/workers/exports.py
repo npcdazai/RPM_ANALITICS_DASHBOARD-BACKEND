@@ -27,7 +27,7 @@ def main(argv=None) -> int:
     last_cleanup = 0.0
     while True:
         try:
-            job_id = X.next_job(timeout=5)
+            job_id = X.next_job(timeout=1)
         except X.QueueUnavailable as e:
             logger.warning("%s — retrying in 10 s", e)
             time.sleep(10)

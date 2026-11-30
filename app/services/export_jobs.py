@@ -72,8 +72,10 @@ def _set(job_id: str, **fields) -> None:
     _redis().hset(JOB_PREFIX + job_id, mapping={k: str(v) for k, v in fields.items()})
 
 
-def next_job(timeout: int = 5) -> str | None:
-    item = _redis().brpop(QUEUE_KEY, timeout=timeout)
+def next_job(timeout: int = 1) -> str | None:
+    # The shared client has socket_timeout=2 (app/core/cache.py); a BRPOP that
+    # blocks longer than that raises TimeoutError on an empty queue. Stay under it.
+    item = _redis().brpop(QUEUE_KEY, timeout=min(timeout, 1))
     return item[1] if item else None
 
 
