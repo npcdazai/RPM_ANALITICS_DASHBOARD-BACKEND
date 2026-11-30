@@ -122,6 +122,33 @@ METRIC_SOURCE = {
 }
 
 
+# ── Headline totals: rollup + live tail ─────────────────────────────────────
+# Exact all-time totals = rollup days before TAIL_CUTOFF_DAY + a live indexed
+# COUNT/SUM of source rows dated on/after it. The cutoff is the start of
+# YESTERDAY (IST), not today: the worker recomputes today and yesterday on
+# every pass, so rows from the last minutes before midnight are still in the
+# tail until a pass has rolled them up. A rollup day is
+# (col AT TIME ZONE 'Asia/Kolkata')::date, so `day < cutoff` and
+# `col >= cutoff::timestamp AT TIME ZONE 'Asia/Kolkata'` split the rows with
+# no overlap and no gap.
+TZ = "Asia/Kolkata"
+TAIL_CUTOFF_DAY = f"((now() AT TIME ZONE '{TZ}')::date - 1)"
+
+# name -> (rollup metric, source table, date column, exact KPI filter,
+#          [(rollup sum column, live sum expression)])
+HEADLINE_KPIS: dict[str, tuple] = {
+    "signups": ("signups", "core_users", "created_at", "TRUE", []),
+    "kyc": ("kyc_profiles", "kyc_profiles", "created_at", "TRUE", []),
+    "bureau": ("credit_all", "kyc_credit_scores", "fetched_at", "TRUE", []),
+    "fees": ("af_paid", "billing_assessment_fees", "processing_fee_paid_at",
+             "assessment_fee_confirmed = true AND processing_fee_paid_at IS NOT NULL",
+             [("amount", "assessment_fee_amount")]),
+    "disbursed": ("disbursed", "lending_loan_disbursements", "disbursed_at",
+                  "status = 'completed' AND disbursed_at IS NOT NULL",
+                  [("amount", "amount"), ("amount2", "net_disbursed_amount")]),
+}
+
+
 def _q(metric: str, sql: str, params: dict | None = None):
     if not ready(METRIC_SOURCE[metric]):
         return None
