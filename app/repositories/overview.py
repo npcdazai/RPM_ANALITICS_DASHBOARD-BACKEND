@@ -14,24 +14,51 @@ def _rollup_or_live(rows, sql: str):
     return rows if rows is not None else run_query(sql)
 
 
+_SQL_PENDING_DISB = "SELECT COUNT(*) AS pending FROM lending_loan_disbursements WHERE status = 'pending'"
+
+
+def _kpis_from_rollups() -> dict | None:
+    """All-platform KPIs from the rollups (same filters as the live query:
+    signups/kyc are whole-table, fees = af_paid, disbursements = disbursed).
+    `pending` has no rollup and is read live from the small disbursements
+    table. None when any rollup is not ready."""
+    users = rollups.total_count("signups")
+    kyc = rollups.total_count("kyc_profiles")
+    fees = rollups.fees_agg()
+    disb = rollups.disb_kpi_agg()
+    if users is None or kyc is None or fees is None or disb is None:
+        return None
+    return {
+        "total_signups": users[0]["cnt"], "total_kyc": kyc[0]["cnt"],
+        "total_fees": fees[0]["cnt"], "total_fees_amt": fees[0]["total"],
+        "total_disb": disb[0]["cnt"], "total_disb_amt": disb[0]["gross"], "total_net": disb[0]["net"],
+        "pending": run_query(_SQL_PENDING_DISB)[0]["pending"],
+    }
+
+
 def fetch_kpis(cte: str, pf_ph: str, pf_uid: str, pf_lid: str) -> dict:
+    """One pass per table (COUNT/SUM ... FILTER) instead of one scalar
+    subquery per KPI; rollups when no platform filter applies."""
+    if not cte:
+        row = _kpis_from_rollups()
+        if row is not None:
+            return row
+    done = "status = 'completed' AND disbursed_at IS NOT NULL"
     return run_query(f"""
         {cte}
-        SELECT
-            (SELECT COUNT(*) FROM core_users WHERE 1=1 {pf_ph}) AS total_signups,
-            (SELECT COUNT(*) FROM kyc_profiles WHERE 1=1 {pf_uid}) AS total_kyc,
-            (SELECT COUNT(*) FROM billing_assessment_fees
-             WHERE assessment_fee_confirmed = true AND processing_fee_paid_at IS NOT NULL {pf_uid}) AS total_fees,
-            (SELECT COALESCE(SUM(assessment_fee_amount), 0) FROM billing_assessment_fees
-             WHERE assessment_fee_confirmed = true AND processing_fee_paid_at IS NOT NULL {pf_uid}) AS total_fees_amt,
-            (SELECT COUNT(*) FROM lending_loan_disbursements
-             WHERE status = 'completed' AND disbursed_at IS NOT NULL {pf_lid}) AS total_disb,
-            (SELECT COALESCE(SUM(amount), 0) FROM lending_loan_disbursements
-             WHERE status = 'completed' AND disbursed_at IS NOT NULL {pf_lid}) AS total_disb_amt,
-            (SELECT COALESCE(SUM(net_disbursed_amount), 0) FROM lending_loan_disbursements
-             WHERE status = 'completed' AND disbursed_at IS NOT NULL {pf_lid}) AS total_net,
-            (SELECT COUNT(*) FROM lending_loan_disbursements
-             WHERE status='pending' {pf_lid}) AS pending
+        SELECT u.total_signups, k.total_kyc, f.total_fees, f.total_fees_amt,
+               d.total_disb, d.total_disb_amt, d.total_net, d.pending
+        FROM (SELECT COUNT(*) AS total_signups FROM core_users WHERE 1=1 {pf_ph}) u,
+             (SELECT COUNT(*) AS total_kyc FROM kyc_profiles WHERE 1=1 {pf_uid}) k,
+             (SELECT COUNT(*) AS total_fees, COALESCE(SUM(assessment_fee_amount), 0) AS total_fees_amt
+              FROM billing_assessment_fees
+              WHERE assessment_fee_confirmed = true AND processing_fee_paid_at IS NOT NULL {pf_uid}) f,
+             (SELECT COUNT(*) FILTER (WHERE {done}) AS total_disb,
+                     COALESCE(SUM(amount) FILTER (WHERE {done}), 0) AS total_disb_amt,
+                     COALESCE(SUM(net_disbursed_amount) FILTER (WHERE {done}), 0) AS total_net,
+                     COUNT(*) FILTER (WHERE status = 'pending') AS pending
+              FROM lending_loan_disbursements
+              WHERE status IN ('completed', 'pending') {pf_lid}) d
     """)[0]
 
 

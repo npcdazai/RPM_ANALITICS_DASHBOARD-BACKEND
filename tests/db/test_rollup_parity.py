@@ -15,6 +15,7 @@ import pytest
 
 from app.repositories import (bre, credit, disbursements, fees, funnel, kyc,
                               overview, rejections, repayments, rollups, signups, utm)
+from app.services import overview as overview_svc
 from app.workers import rollup as worker
 
 # (name, callable, order-insensitive?)
@@ -55,6 +56,8 @@ FUNCS = [
     ("kyc.total_kyc", lambda: [{"cnt": kyc.fetch_total_kyc()}], False),
     ("fees.total_signups", lambda: [{"cnt": fees.fetch_total_signups()}], False),
     ("credit.bureau_total", lambda: [{"cnt": credit.fetch_bureau_total()}], False),
+    # Service output (floats for amounts), so int vs Decimal sums compare equal.
+    ("overview.kpis_all", lambda: [overview_svc.kpis("all")], False),
     # Live SQL orders only by month (sources within a month are unordered).
     ("utm.monthly_source", utm.fetch_monthly_source, True),
 ]
