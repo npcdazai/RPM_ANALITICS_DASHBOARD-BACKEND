@@ -48,6 +48,28 @@ def by_entity(date_from, date_to) -> list[dict]:
     return _serialize(repo.fetch_by_entity(d))
 
 
+SCORE_TYPES = ["Low bureau score (below lender cut-off)", "Bureau score missing / invalid",
+               "No bureau record (NTC / new to credit)", "Bureau reject"]
+
+
+def score_rejections(d: str, total_rejected: int) -> dict:
+    """01-Dec-2026: 'Rejected due to score' block - one row per score reason, lender columns, total."""
+    rows = repo.fetch_score_rejections(d)
+    lenders = sorted({r["lender"] for r in rows}, key=lambda x: (x == "Unspecified", x))
+    out = []
+    for t in SCORE_TYPES:
+        g = [r for r in rows if r["type"] == t]
+        if not g:
+            continue
+        n = sum(r["cnt"] for r in g)
+        out.append({"type": t, "cnt": n,
+                    "pct": round(n / total_rejected * 100, 2) if total_rejected else 0,
+                    **{L: sum(r["cnt"] for r in g if r["lender"] == L) for L in lenders}})
+    total = sum(r["cnt"] for r in out)
+    return {"total": total, "pct": round(total / total_rejected * 100, 2) if total_rejected else 0,
+            "lenders": lenders, "rows": out}
+
+
 def summary(date_from, date_to) -> dict:
     """Backs /summary. Calls kpis() service-to-service."""
     d = _date_clause(date_from, date_to)
@@ -71,6 +93,7 @@ def summary(date_from, date_to) -> dict:
 
     return {
         **k,
+        "score_rejections": score_rejections(d, k["total_rejected"]),
         "reasons": _serialize(reasons_rows),
         "by_entity": _serialize(by_entity_rows),
         "by_stage": _serialize(by_stage_rows),

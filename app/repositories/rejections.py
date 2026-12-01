@@ -59,6 +59,39 @@ def fetch_monthly(d: str, date_from=None, date_to=None) -> list[dict]:
     """)
 
 
+# 01-Dec-2026: rejections caused by the bureau score, by type and lender. The type is read
+# from the rejection reason text (e.g. "FINTREE BRE failed: Bureau score 15 < 550; ...").
+_SCORE_TYPE = """CASE
+            WHEN rejection_reason ILIKE '%bureau score is missing%' OR rejection_reason ILIKE '%bureau score invalid%'
+                THEN 'Bureau score missing / invalid'
+            WHEN rejection_reason ~* 'bureau score\\s*-?[0-9.]*\\s*<'
+                THEN 'Low bureau score (below lender cut-off)'
+            WHEN rejection_reason ~* '\\mntc\\M' OR rejection_reason ILIKE '%no record found%'
+                THEN 'No bureau record (NTC / new to credit)'
+            WHEN rejection_reason ILIKE '%bureau reject%'
+                THEN 'Bureau reject'
+        END"""
+
+
+def fetch_score_rejections(d: str) -> list[dict]:
+    """[{type, lender, cnt}] for rejections caused by the bureau score."""
+    return run_query(f"""
+        SELECT t.type, t.lender, COUNT(*) AS cnt
+        FROM (
+            SELECT {_SCORE_TYPE} AS type,
+                   CASE WHEN rejection_reason ILIKE 'FINTREE%' THEN 'Fintree'
+                        WHEN rejection_reason ILIKE 'RULOANS%' THEN 'Ruloans'
+                        WHEN rejection_reason ILIKE 'EMKAY%' THEN 'Emkay'
+                        WHEN LOWER(TRIM(rejected_by)) = 'quickmoney' THEN 'QuickMoney checks'
+                        ELSE COALESCE(NULLIF(TRIM(rejected_by), ''), 'Unspecified') END AS lender
+            FROM journey_workflows
+            WHERE is_rejected = true {d}
+        ) t
+        WHERE t.type IS NOT NULL
+        GROUP BY 1, 2 ORDER BY 1, 3 DESC
+    """)
+
+
 def fetch_kpi_row(d: str) -> dict:
     return run_query(f"""
         SELECT
