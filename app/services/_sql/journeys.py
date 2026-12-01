@@ -251,7 +251,7 @@ def journeys_raw_sql(*, wf_filter: str = "TRUE", user_filter: str = "TRUE",
 
 # Derived per-row flags (data.py:166-174). Shared by both sources.
 _FLAGS = """
-            (jr.disbursed_at IS NOT NULL AND jr.loan_status IN ('active', 'closed')) AS disbursed,
+            (jr.disbursed_at IS NOT NULL AND jr.loan_status IN ('active', 'closed', 'overdue')) AS disbursed,  -- 01-Dec-2026: overdue loans are disbursed loans (were dropped: 2,421 loans)
             (jr.is_rejected IS TRUE AND jr.rejected_by_lc = 'quickmoney') AS screening_exit,
             (jr.lender_decision = 'rejected'
              OR (jr.is_rejected IS TRUE
@@ -259,7 +259,7 @@ _FLAGS = """
                  AND jr.rejected_by_lc <> 'quickmoney')) AS lender_rejected,
             (jr.submitted_at IS NOT NULL OR jr.lender_decision IS NOT NULL) AS submitted,
             ((jr.lender_decision = 'approved')
-             OR (jr.disbursed_at IS NOT NULL AND jr.loan_status IN ('active','closed'))) AS approved,
+             OR (jr.disbursed_at IS NOT NULL AND jr.loan_status IN ('active', 'closed', 'overdue'))) AS approved,
             (jr.af_at IS NOT NULL) AS af_paid"""
 
 # Cross-journey flags (first loan per customer, loan sequence). Computed at

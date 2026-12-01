@@ -10,6 +10,9 @@ Preserves the `/today` quirks verbatim:
   * Response is a SUPERSET: raw column names from the big query AND the
     renamed card keys. Keep both.
 """
+# 01-Dec-2026 (validation F7): fees are counted from the completed assessment-fee PAYMENTS (billing_payments),
+# the same source as the Intel pages, instead of billing_assessment_fees.assessment_fee_confirmed (that flag lags:
+# Nov 87,775 flagged vs 87,906 paid). The subquery keeps the old column names so the queries below are unchanged.
 from app.services._sql.platform import platform_cte, pf_users
 from app.repositories import overview as repo
 
@@ -94,7 +97,7 @@ def today(platform: str) -> dict:
             SELECT b.assessment_fee_amount AS amt,
                    {repo.repeat_fee_expr("b")} AS is_repeat,
                    CASE WHEN b.processing_fee_paid_at::date = CURRENT_DATE THEN 0 ELSE 1 END AS d
-            FROM billing_assessment_fees b
+            FROM (SELECT p.user_id, p.kyc_id, p.amount AS assessment_fee_amount, p.completed_at AS processing_fee_paid_at, TRUE AS assessment_fee_confirmed, p.completed_at AS created_at FROM billing_payments p WHERE p.payment_type = 'assessment_fee' AND p.status = 'completed' AND NOT COALESCE(p.is_simulation, FALSE)) b
             WHERE b.assessment_fee_confirmed = true
               AND b.processing_fee_paid_at IS NOT NULL
               AND b.processing_fee_paid_at >= (CURRENT_DATE - 1)   -- = ::date >= CURRENT_DATE - 1, indexable

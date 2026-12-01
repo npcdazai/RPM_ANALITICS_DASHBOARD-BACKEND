@@ -460,6 +460,16 @@ def campaign_cost_rows(d0: str, d1: str) -> list[dict]:
         return []
 
 
+def campaign_import_ok() -> bool:
+    """01-Dec-2026 (validation F4): True once the campaigns import has succeeded at least once.
+    Without it WhatsApp cost reads as 0 and contribution is overstated, so pages must say so."""
+    try:
+        r = run_query("SELECT last_success_at FROM analytics.rollup_watermarks WHERE source = 'campaigns'")
+        return bool(r) and r[0]["last_success_at"] is not None
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def campaign_cost_total(d0: str, d1: str) -> float:
     return float(sum(r_["cost"] or 0 for r_ in campaign_cost_rows(d0, d1)))
 

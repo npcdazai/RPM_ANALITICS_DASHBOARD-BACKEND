@@ -296,3 +296,17 @@ def fetch_monthly_fees() -> list[dict]:
 
 def fetch_monthly_loans() -> list[dict]:
     return _rollup_or_live(rollups.monthly_count("loans_created"), _SQL_MONTHLY_LOANS)
+
+
+# 01-Dec-2026 (validation F6): loans actually disbursed per month, shown next to "Loan Applied"
+# (which counts every loan record created, incl. rejected: Nov 9,912 applied vs 6,223 disbursed).
+_SQL_MONTHLY_DISBURSED = """
+    SELECT TO_CHAR(disbursed_at, 'YYYY-MM') AS month, COUNT(*) AS cnt
+    FROM lending_loan_disbursements
+    WHERE status = 'completed' AND disbursed_at IS NOT NULL
+    GROUP BY 1 ORDER BY 1
+"""
+
+
+def fetch_monthly_disbursed() -> list[dict]:
+    return _rollup_or_live(rollups.monthly_count("disbursed"), _SQL_MONTHLY_DISBURSED)

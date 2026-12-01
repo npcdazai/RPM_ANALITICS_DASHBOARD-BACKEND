@@ -42,7 +42,7 @@ def page(f: dict) -> dict:
             SELECT f.*, COALESCE(f.is_rejected, FALSE) AS rej,
                    COALESCE(COALESCE(f.disbursed, FALSE)
                     OR (f.current_step = 'disbursement' AND NOT COALESCE(f.is_rejected, FALSE)
-                        AND f.loan_status IN ('active', 'closed')), FALSE) AS done
+                        AND f.loan_status IN ('active', 'closed', 'overdue')), FALSE) AS done
             FROM {I.FACTS} f
             WHERE {I.filters_sql(f, b)} AND {I.in_range('f.signup_at')}
         )"""

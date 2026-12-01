@@ -109,7 +109,7 @@ def journey_facts_ready() -> bool:
 METRIC_SOURCE = {
     "signups": "core_users",
     "kyc_profiles": "kyc_profiles",
-    "af_paid": "billing_assessment_fees",
+    "af_paid": "billing_payments",          # 01-Dec-2026: completed assessment-fee payments
     "af_confirmed_created": "billing_assessment_fees",
     "loans_created": "lending_loans",
     "disbursed": "lending_loan_disbursements",
@@ -140,9 +140,9 @@ HEADLINE_KPIS: dict[str, tuple] = {
     "signups": ("signups", "core_users", "created_at", "TRUE", []),
     "kyc": ("kyc_profiles", "kyc_profiles", "created_at", "TRUE", []),
     "bureau": ("credit_all", "kyc_credit_scores", "fetched_at", "TRUE", []),
-    "fees": ("af_paid", "billing_assessment_fees", "processing_fee_paid_at",
-             "assessment_fee_confirmed = true AND processing_fee_paid_at IS NOT NULL",
-             [("amount", "assessment_fee_amount")]),
+    "fees": ("af_paid", "billing_payments", "completed_at",
+             "payment_type = 'assessment_fee' AND status = 'completed' AND NOT COALESCE(is_simulation, FALSE) AND completed_at IS NOT NULL",
+             [("amount", "amount")]),
     "disbursed": ("disbursed", "lending_loan_disbursements", "disbursed_at",
                   "status = 'completed' AND disbursed_at IS NOT NULL",
                   [("amount", "amount"), ("amount2", "net_disbursed_amount")]),

@@ -5,6 +5,9 @@ CTEs, platform filter clauses, interpolated date clauses). Repo never builds
 dates or calls platform_cte / pf_users — those stay in services/overview.py
 so the SQL side has no datetime / domain dependencies.
 """
+# 01-Dec-2026 (validation F7): fees are counted from the completed assessment-fee PAYMENTS (billing_payments),
+# the same source as the Intel pages, instead of billing_assessment_fees.assessment_fee_confirmed (that flag lags:
+# Nov 87,775 flagged vs 87,906 paid). The subquery keeps the old column names so the queries below are unchanged.
 from app.core.database import run_query
 from app.repositories import rollups
 
@@ -23,7 +26,7 @@ def repeat_fee_expr(b: str = "b") -> str:
     per request). Ties on processing_fee_paid_at, which the window broke
     arbitrarily, now go to the lower kyc_id."""
     return f"""CASE WHEN EXISTS (
-            SELECT 1 FROM billing_assessment_fees e
+            SELECT 1 FROM (SELECT p.user_id, p.kyc_id, p.amount AS assessment_fee_amount, p.completed_at AS processing_fee_paid_at, TRUE AS assessment_fee_confirmed, p.completed_at AS created_at FROM billing_payments p WHERE p.payment_type = 'assessment_fee' AND p.status = 'completed' AND NOT COALESCE(p.is_simulation, FALSE)) e
             WHERE e.user_id = {b}.user_id
               AND e.assessment_fee_confirmed = true
               AND e.processing_fee_paid_at IS NOT NULL
@@ -62,7 +65,7 @@ def fetch_kpis(cte: str, pf_ph: str, pf_uid: str, pf_lid: str) -> dict:
         FROM (SELECT COUNT(*) AS total_signups FROM core_users WHERE 1=1 {pf_ph}) u,
              (SELECT COUNT(*) AS total_kyc FROM kyc_profiles WHERE 1=1 {pf_uid}) k,
              (SELECT COUNT(*) AS total_fees, COALESCE(SUM(assessment_fee_amount), 0) AS total_fees_amt
-              FROM billing_assessment_fees
+              FROM (SELECT p.user_id, p.kyc_id, p.amount AS assessment_fee_amount, p.completed_at AS processing_fee_paid_at, TRUE AS assessment_fee_confirmed, p.completed_at AS created_at FROM billing_payments p WHERE p.payment_type = 'assessment_fee' AND p.status = 'completed' AND NOT COALESCE(p.is_simulation, FALSE)) billing_assessment_fees
               WHERE assessment_fee_confirmed = true AND processing_fee_paid_at IS NOT NULL {pf_uid}) f,
              (SELECT COUNT(*) FILTER (WHERE {done}) AS total_disb,
                      COALESCE(SUM(amount) FILTER (WHERE {done}), 0) AS total_disb_amt,
@@ -98,7 +101,7 @@ def fetch_hourly_fees(cte: str, pf_uid: str) -> list[dict]:
             COALESCE(SUM(assessment_fee_amount) FILTER (
                 WHERE processing_fee_paid_at >= CURRENT_DATE - INTERVAL '1 day'
                   AND processing_fee_paid_at < CURRENT_DATE), 0) AS yesterday_amt
-        FROM billing_assessment_fees
+        FROM (SELECT p.user_id, p.kyc_id, p.amount AS assessment_fee_amount, p.completed_at AS processing_fee_paid_at, TRUE AS assessment_fee_confirmed, p.completed_at AS created_at FROM billing_payments p WHERE p.payment_type = 'assessment_fee' AND p.status = 'completed' AND NOT COALESCE(p.is_simulation, FALSE)) billing_assessment_fees
         WHERE assessment_fee_confirmed = true
           AND processing_fee_paid_at >= CURRENT_DATE - INTERVAL '1 day' {pf_uid}
         GROUP BY 1 ORDER BY 1
@@ -133,7 +136,7 @@ def fetch_today(full_cte: str, pf_ph: str, pf_uid: str, pf_lid: str) -> dict:
                    COUNT(*) FILTER (WHERE processing_fee_paid_at < CURRENT_DATE) AS yesterday_fees,
                    COALESCE(SUM(assessment_fee_amount) FILTER (WHERE processing_fee_paid_at >= CURRENT_DATE), 0) AS today_fees_amt,
                    COALESCE(SUM(assessment_fee_amount) FILTER (WHERE processing_fee_paid_at < CURRENT_DATE), 0) AS yesterday_fees_amt
-            FROM billing_assessment_fees
+            FROM (SELECT p.user_id, p.kyc_id, p.amount AS assessment_fee_amount, p.completed_at AS processing_fee_paid_at, TRUE AS assessment_fee_confirmed, p.completed_at AS created_at FROM billing_payments p WHERE p.payment_type = 'assessment_fee' AND p.status = 'completed' AND NOT COALESCE(p.is_simulation, FALSE)) billing_assessment_fees
             WHERE assessment_fee_confirmed = true
               AND processing_fee_paid_at >= CURRENT_DATE - INTERVAL '1 day' {pf_uid}
         ),
@@ -216,8 +219,8 @@ def fetch_range(cte: str, su_filter: str, kyc_filter: str,
         SELECT
             (SELECT COUNT(*) FROM core_users WHERE {su_filter}) AS signups,
             (SELECT COUNT(*) FROM kyc_profiles WHERE {kyc_filter}) AS profiles,
-            (SELECT COUNT(*) FROM billing_assessment_fees WHERE {fee_filter}) AS fees,
-            (SELECT COALESCE(SUM(assessment_fee_amount), 0) FROM billing_assessment_fees WHERE {fee_filter}) AS fees_amt,
+            (SELECT COUNT(*) FROM (SELECT p.user_id, p.kyc_id, p.amount AS assessment_fee_amount, p.completed_at AS processing_fee_paid_at, TRUE AS assessment_fee_confirmed, p.completed_at AS created_at FROM billing_payments p WHERE p.payment_type = 'assessment_fee' AND p.status = 'completed' AND NOT COALESCE(p.is_simulation, FALSE)) billing_assessment_fees WHERE {fee_filter}) AS fees,
+            (SELECT COALESCE(SUM(assessment_fee_amount), 0) FROM (SELECT p.user_id, p.kyc_id, p.amount AS assessment_fee_amount, p.completed_at AS processing_fee_paid_at, TRUE AS assessment_fee_confirmed, p.completed_at AS created_at FROM billing_payments p WHERE p.payment_type = 'assessment_fee' AND p.status = 'completed' AND NOT COALESCE(p.is_simulation, FALSE)) billing_assessment_fees WHERE {fee_filter}) AS fees_amt,
             (SELECT COUNT(*) FROM lending_loan_disbursements WHERE {dis_filter}) AS disbursals,
             (SELECT COALESCE(SUM(amount), 0) FROM lending_loan_disbursements WHERE {dis_filter}) AS disbursals_amt,
             (SELECT COUNT(*) FROM billing_payments WHERE {rep_filter}) AS repayments,
@@ -236,7 +239,7 @@ def fetch_platform_summary(d_su: str, d_rep: str, fee_lo: str, fee_hi: str) -> d
                 b.assessment_fee_amount AS payable_amount,
                 b.processing_fee_paid_at AS transaction_date,
                 {repeat_fee_expr("b")} AS repeat_count
-            FROM billing_assessment_fees b
+            FROM (SELECT p.user_id, p.kyc_id, p.amount AS assessment_fee_amount, p.completed_at AS processing_fee_paid_at, TRUE AS assessment_fee_confirmed, p.completed_at AS created_at FROM billing_payments p WHERE p.payment_type = 'assessment_fee' AND p.status = 'completed' AND NOT COALESCE(p.is_simulation, FALSE)) b
             WHERE b.assessment_fee_confirmed = true
               AND b.processing_fee_paid_at IS NOT NULL
               AND b.processing_fee_paid_at >= {fee_lo}
@@ -356,7 +359,7 @@ _SQL_MONTHLY_FEES = """
         TO_CHAR(processing_fee_paid_at, 'YYYY-MM') AS month,
         COUNT(*) AS fees_cnt,
         COALESCE(SUM(assessment_fee_amount), 0) AS fees_total
-    FROM billing_assessment_fees
+    FROM (SELECT p.user_id, p.kyc_id, p.amount AS assessment_fee_amount, p.completed_at AS processing_fee_paid_at, TRUE AS assessment_fee_confirmed, p.completed_at AS created_at FROM billing_payments p WHERE p.payment_type = 'assessment_fee' AND p.status = 'completed' AND NOT COALESCE(p.is_simulation, FALSE)) billing_assessment_fees
     WHERE assessment_fee_confirmed = true AND processing_fee_paid_at IS NOT NULL
     GROUP BY 1 ORDER BY 1
 """

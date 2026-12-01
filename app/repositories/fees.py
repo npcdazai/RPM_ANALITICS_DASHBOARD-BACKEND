@@ -12,6 +12,9 @@ F-string SQL (POR §5):
   from `datetime.date.today()`; this module does not derive them to keep
   the time-dependency in services/.
 """
+# 01-Dec-2026 (validation F7): fees are counted from the completed assessment-fee PAYMENTS (billing_payments),
+# the same source as the Intel pages, instead of billing_assessment_fees.assessment_fee_confirmed (that flag lags:
+# Nov 87,775 flagged vs 87,906 paid). The subquery keeps the old column names so the queries below are unchanged.
 from app.core.database import run_query
 from app.repositories import rollups
 
@@ -24,7 +27,7 @@ def _rollup_or_live(rows, sql: str):
 _SQL_MONTHLY = """
     SELECT TO_CHAR(processing_fee_paid_at, 'YYYY-MM') AS month,
            COUNT(*) AS cnt, SUM(assessment_fee_amount) AS total
-    FROM billing_assessment_fees
+    FROM (SELECT p.user_id, p.kyc_id, p.amount AS assessment_fee_amount, p.completed_at AS processing_fee_paid_at, TRUE AS assessment_fee_confirmed, p.completed_at AS created_at FROM billing_payments p WHERE p.payment_type = 'assessment_fee' AND p.status = 'completed' AND NOT COALESCE(p.is_simulation, FALSE)) billing_assessment_fees
     WHERE assessment_fee_confirmed = true AND processing_fee_paid_at IS NOT NULL
     GROUP BY 1 ORDER BY 1
 """
@@ -34,7 +37,7 @@ _SQL_DAILY_FULL = """
     SELECT processing_fee_paid_at::date AS day,
            COUNT(*) AS cnt, SUM(assessment_fee_amount) AS total,
            ROUND(AVG(assessment_fee_amount), 2) AS avg_amount
-    FROM billing_assessment_fees
+    FROM (SELECT p.user_id, p.kyc_id, p.amount AS assessment_fee_amount, p.completed_at AS processing_fee_paid_at, TRUE AS assessment_fee_confirmed, p.completed_at AS created_at FROM billing_payments p WHERE p.payment_type = 'assessment_fee' AND p.status = 'completed' AND NOT COALESCE(p.is_simulation, FALSE)) billing_assessment_fees
     WHERE assessment_fee_confirmed = true AND processing_fee_paid_at IS NOT NULL
     GROUP BY 1 ORDER BY 1
 """
@@ -44,7 +47,7 @@ _SQL_DAILY_FULL = """
 _SQL_DAILY_SIMPLE = """
     SELECT processing_fee_paid_at::date AS day,
            COUNT(*) AS cnt, SUM(assessment_fee_amount) AS total
-    FROM billing_assessment_fees
+    FROM (SELECT p.user_id, p.kyc_id, p.amount AS assessment_fee_amount, p.completed_at AS processing_fee_paid_at, TRUE AS assessment_fee_confirmed, p.completed_at AS created_at FROM billing_payments p WHERE p.payment_type = 'assessment_fee' AND p.status = 'completed' AND NOT COALESCE(p.is_simulation, FALSE)) billing_assessment_fees
     WHERE assessment_fee_confirmed = true AND processing_fee_paid_at IS NOT NULL
     GROUP BY 1 ORDER BY 1
 """
@@ -55,7 +58,7 @@ _SQL_DETAIL = """
            COUNT(*) AS fee_count,
            SUM(assessment_fee_amount) AS fee_amount,
            ROUND(AVG(assessment_fee_amount), 2) AS avg_amount
-    FROM billing_assessment_fees
+    FROM (SELECT p.user_id, p.kyc_id, p.amount AS assessment_fee_amount, p.completed_at AS processing_fee_paid_at, TRUE AS assessment_fee_confirmed, p.completed_at AS created_at FROM billing_payments p WHERE p.payment_type = 'assessment_fee' AND p.status = 'completed' AND NOT COALESCE(p.is_simulation, FALSE)) billing_assessment_fees
     WHERE assessment_fee_confirmed = true AND processing_fee_paid_at IS NOT NULL
     GROUP BY 1 ORDER BY 1 DESC
 """
@@ -64,7 +67,7 @@ _SQL_TOTAL_SIGNUPS = "SELECT COUNT(*) AS cnt FROM core_users"
 
 _SQL_FEES_AGG = """
     SELECT COUNT(*) AS cnt, COALESCE(SUM(assessment_fee_amount), 0) AS total
-    FROM billing_assessment_fees
+    FROM (SELECT p.user_id, p.kyc_id, p.amount AS assessment_fee_amount, p.completed_at AS processing_fee_paid_at, TRUE AS assessment_fee_confirmed, p.completed_at AS created_at FROM billing_payments p WHERE p.payment_type = 'assessment_fee' AND p.status = 'completed' AND NOT COALESCE(p.is_simulation, FALSE)) billing_assessment_fees
     WHERE assessment_fee_confirmed = true AND processing_fee_paid_at IS NOT NULL
 """
 

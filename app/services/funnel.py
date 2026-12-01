@@ -264,10 +264,12 @@ def monthly() -> list[dict]:
     kyc_rows = repo.fetch_monthly_kyc()
     fees_rows = repo.fetch_monthly_fees()
     loans_rows = repo.fetch_monthly_loans()
+    disb_rows = repo.fetch_monthly_disbursed()
 
     kyc_map = {r["month"]: r["cnt"] for r in kyc_rows}
     fees_map = {r["month"]: r["cnt"] for r in fees_rows}
     loans_map = {r["month"]: r["cnt"] for r in loans_rows}
+    disb_map = {r["month"]: r["cnt"] for r in disb_rows}
 
     return [
         {
@@ -276,6 +278,7 @@ def monthly() -> list[dict]:
             "kyc":       kyc_map.get(r["month"], 0),
             "fees_paid": fees_map.get(r["month"], 0),
             "loans":     loans_map.get(r["month"], 0),
+            "disbursed": disb_map.get(r["month"], 0),
         }
         for r in signups_rows
     ]

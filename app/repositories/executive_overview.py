@@ -30,6 +30,9 @@ Matching Manish reference (canonical copy, 2026-11-11):
 a short tag matched against the journey's `lender` column. Both are validated
 by the router before they reach this module.
 """
+# 01-Dec-2026 (validation F7): fees are counted from the completed assessment-fee PAYMENTS (billing_payments),
+# the same source as the Intel pages, instead of billing_assessment_fees.assessment_fee_confirmed (that flag lags:
+# Nov 87,775 flagged vs 87,906 paid). The subquery keeps the old column names so the queries below are unchanged.
 from app.core.database import run_query
 from app.services._sql.journeys import journeys_cte, journey_facts_cte
 
@@ -304,7 +307,7 @@ def fetch_data_freshness() -> dict:
     return run_query(f"""
         SELECT GREATEST(
             (SELECT MAX(created_at) FROM core_users),
-            (SELECT MAX(processing_fee_paid_at) FROM billing_assessment_fees),
+            (SELECT MAX(processing_fee_paid_at) FROM (SELECT p.user_id, p.kyc_id, p.amount AS assessment_fee_amount, p.completed_at AS processing_fee_paid_at, TRUE AS assessment_fee_confirmed, p.completed_at AS created_at FROM billing_payments p WHERE p.payment_type = 'assessment_fee' AND p.status = 'completed' AND NOT COALESCE(p.is_simulation, FALSE)) billing_assessment_fees),
             (SELECT MAX(disbursed_at) FROM lending_loan_disbursements WHERE status = 'completed')
         ) {_IST} AS data_until
     """)[0]

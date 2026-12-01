@@ -206,6 +206,10 @@ def _charges(f: dict, rules: dict):
 
 def needs(rules, ex_tot, ch) -> list[dict]:
     n = []
+    if not I.campaign_import_ok():   # 01-Dec-2026 (validation F4)
+        n.append(I.need("WhatsApp campaign cost NOT loaded",
+                        "the campaigns import has never succeeded, so WhatsApp cost is ₹0 and contribution is overstated",
+                        "set CAMPAIGNS_DB_* in backend/.env (campaign database) and restart the campaigns import worker"))
     c_ = rules.get("costs") or {}
     if not any(float(c_.get(k) or 0) for k in ("per_signup", "per_af", "per_disbursal", "overhead_per_month")) and not ex_tot:
         n.append(I.need("Operating costs", "contribution and operating result only deduct partner share and WhatsApp cost",

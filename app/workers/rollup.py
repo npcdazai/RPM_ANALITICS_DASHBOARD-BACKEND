@@ -96,9 +96,10 @@ class MetricSpec:
 SPECS: tuple[MetricSpec, ...] = (
     MetricSpec("signups", "core_users", "created_at", "signups"),
     MetricSpec("kyc_profiles", "kyc_profiles", "created_at", "kyc"),
-    MetricSpec("af_paid", "billing_assessment_fees", "processing_fee_paid_at", "fees",
-               where="assessment_fee_confirmed = true",
-               amount="SUM(assessment_fee_amount)", amount_n="COUNT(assessment_fee_amount)"),
+    # 01-Dec-2026 (validation F7): AF paid = completed assessment-fee payments (was the lagging confirmed flag)
+    MetricSpec("af_paid", "billing_payments", "completed_at", "fees",
+               where="payment_type = 'assessment_fee' AND status = 'completed' AND NOT COALESCE(is_simulation, FALSE)",
+               amount="SUM(amount)", amount_n="COUNT(amount)"),
     MetricSpec("af_confirmed_created", "billing_assessment_fees", "created_at", "funnel",
                where="assessment_fee_confirmed = true"),
     MetricSpec("loans_created", "lending_loans", "created_at", "funnel"),
