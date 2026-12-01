@@ -127,6 +127,26 @@ def _frame(scope: str) -> str:
     )"""
 
 
+def _latest_score_cte(src: str) -> str:
+    """CTEs `_a` + `_k`: the latest KYC bureau score per application of `src`.
+
+    The distinct applications are materialized first so PostgreSQL hash-joins
+    kyc_profiles and kyc_credit_scores in bulk. Filtering kyc_profiles with
+    `application_id IN (SELECT …)` made the planner (estimating ~12k rows for
+    ~70k) pick ~70k nested-loop index lookups: 6.6 s vs 1.7 s on production,
+    same rows (measured 01-Dec-2026)."""
+    return f"""_a AS MATERIALIZED (
+            SELECT DISTINCT application_id FROM {src} WHERE application_id IS NOT NULL
+        ),
+        _k AS (
+            SELECT DISTINCT ON (p.application_id) p.application_id, sc.score
+            FROM kyc_profiles p
+            JOIN _a ON _a.application_id = p.application_id
+            JOIN kyc_credit_scores sc ON sc.kyc_id = p.kyc_id
+            ORDER BY p.application_id, p.created_at DESC
+        )"""
+
+
 def fetch_analysis_by_cat(flt) -> list[dict]:
     """One row per category plus a total row (cat IS NULL), over rejections in
     the period (all categories). `recovered` = rejected customers who got a
@@ -156,7 +176,13 @@ def fetch_analysis_denominators(flt) -> dict:
     return run_query(f"""
         WITH {_frame(flt.scope)}
         SELECT COUNT(*) FILTER (WHERE {flt.sig_in})                             AS signups,
-               COUNT(*) FILTER (WHERE {flt.sig_in} AND submitted IS TRUE)       AS submitted
+               COUNT(*) FILTER (WHERE {flt.sig_in} AND submitted IS TRUE)       AS submitted,
+               -- numerator of the lender decline rate: declines AMONG submitted
+               -- applications (some lender rejections carry no submission record,
+               -- which pushed "declines / submitted" above one hundred percent).
+               -- NB: no percent sign in SQL text here: psycopg2 reads it as a placeholder.
+               COUNT(*) FILTER (WHERE {flt.sig_in} AND submitted IS TRUE
+                                  AND cat = 'Lender')                           AS submitted_declined
         FROM _r
     """, flt.params)[0]
 
@@ -168,14 +194,15 @@ def fetch_analysis_series(flt) -> list[dict]:
         WITH {_frame(flt.scope)},
         _s AS (
             SELECT {flt.bucket('signup_at')} AS period, COUNT(*) AS signups,
-                   COUNT(*) FILTER (WHERE submitted IS TRUE) AS submitted
+                   COUNT(*) FILTER (WHERE submitted IS TRUE) AS submitted,
+                   COUNT(*) FILTER (WHERE submitted IS TRUE AND cat = 'Lender') AS submitted_declined
             FROM _r WHERE {flt.sig_in} GROUP BY 1
         ),
         _j AS (
             SELECT {flt.bucket(flt.rej_col)} AS period, cat, COUNT(*) AS n
             FROM _r WHERE cat IS NOT NULL AND {flt.rej_in} GROUP BY 1, 2
         )
-        SELECT COALESCE(s.period, j.period) AS period, s.signups, s.submitted, j.cat, j.n
+        SELECT COALESCE(s.period, j.period) AS period, s.signups, s.submitted, s.submitted_declined, j.cat, j.n
         FROM _s s FULL JOIN _j j ON j.period = s.period
         ORDER BY 1
     """, flt.params)
@@ -208,13 +235,7 @@ def fetch_analysis_score_bands(flt) -> list[dict]:
     return run_query(f"""
         WITH {_frame(flt.scope)},
         _j AS MATERIALIZED (SELECT * FROM _r WHERE {flt.sig_in}),
-        _k AS (   -- latest KYC with a score row per application in the range
-            SELECT DISTINCT ON (p.application_id) p.application_id, s.score
-            FROM kyc_profiles p
-            JOIN kyc_credit_scores s ON s.kyc_id = p.kyc_id
-            WHERE p.application_id IN (SELECT application_id FROM _j WHERE application_id IS NOT NULL)
-            ORDER BY p.application_id, p.created_at DESC
-        )
+        {_latest_score_cte('_j')}
         SELECT CASE WHEN j.application_id IS NULL THEN 0
                     WHEN k.application_id IS NULL THEN 1
                     WHEN k.score IS NULL OR k.score <= 0 THEN 2
@@ -265,6 +286,7 @@ def fetch_analysis_lenders(flt) -> list[dict]:
                COUNT(*) FILTER (WHERE approved IS TRUE)                    AS approved,
                COUNT(*) FILTER (WHERE disbursed IS TRUE)                   AS disbursed,
                COUNT(*) FILTER (WHERE cat = 'Lender')                      AS lender_rejected,
+               COUNT(*) FILTER (WHERE cat = 'Lender' AND submitted IS TRUE) AS submitted_declined,
                COUNT(*) FILTER (WHERE cat IS NOT NULL AND cat <> 'Lender') AS other_rejected,
                COALESCE(SUM(af_amount) FILTER (WHERE cat = 'Lender' AND af_paid IS TRUE), 0) AS af_amount,
                percentile_cont(0.5) WITHIN GROUP (
@@ -303,33 +325,178 @@ def fetch_analysis_channels(flt, limit: int = 25) -> list[dict]:
 def fetch_analysis_segments(flt, min_n: int = 50) -> list[dict]:
     """Rejection rate by banded customer segment (signup cohort of the period).
     Bands only: no DOB, pincode or other raw PII leaves the database."""
+    # One pass with GROUPING SETS (one set per dimension) instead of unpivoting
+    # every row five times: 1.6 s -> 1.1 s for 30 days on production. Every
+    # band value is non-NULL, so COALESCE picks the dimension being grouped.
     return run_query(f"""
         WITH {_frame(flt.scope)},
         _x AS (
-            SELECT d.dim, d.seg, r.cat
+            SELECT r.cat,
+                   CASE WHEN r.age IS NULL THEN 'Unknown'
+                        WHEN r.age < 21 THEN 'Under 21' WHEN r.age < 25 THEN '21-24'
+                        WHEN r.age < 30 THEN '25-29' WHEN r.age < 35 THEN '30-34'
+                        WHEN r.age < 45 THEN '35-44' WHEN r.age <= 58 THEN '45-58'
+                        ELSE 'Over 58' END                                   AS age_b,
+                   COALESCE(NULLIF(r.income_range, ''), 'Unknown')            AS inc_b,
+                   COALESCE(NULLIF(r.employment_type, ''), 'Unknown')         AS emp_b,
+                   COALESCE(NULLIF(r.state, ''), 'Unknown')                   AS st_b,
+                   CASE WHEN r.is_app IS TRUE THEN 'App' WHEN r.is_app IS FALSE THEN 'Web'
+                        ELSE 'Unknown' END                                   AS pl_b
             FROM _r r
-            CROSS JOIN LATERAL (VALUES
-                ('Age', CASE WHEN r.age IS NULL THEN 'Unknown'
-                             WHEN r.age < 21 THEN 'Under 21' WHEN r.age < 25 THEN '21-24'
-                             WHEN r.age < 30 THEN '25-29' WHEN r.age < 35 THEN '30-34'
-                             WHEN r.age < 45 THEN '35-44' WHEN r.age <= 58 THEN '45-58'
-                             ELSE 'Over 58' END),
-                ('Income', COALESCE(NULLIF(r.income_range, ''), 'Unknown')),
-                ('Employment', COALESCE(NULLIF(r.employment_type, ''), 'Unknown')),
-                ('State', COALESCE(NULLIF(r.state, ''), 'Unknown')),
-                ('Platform', CASE WHEN r.is_app IS TRUE THEN 'App' WHEN r.is_app IS FALSE THEN 'Web'
-                                  ELSE 'Unknown' END)
-            ) AS d(dim, seg)
             WHERE {flt.sig_in}
         )
-        SELECT dim, seg, COUNT(*) AS signups,
+        SELECT CASE WHEN GROUPING(age_b) = 0 THEN 'Age' WHEN GROUPING(inc_b) = 0 THEN 'Income'
+                    WHEN GROUPING(emp_b) = 0 THEN 'Employment' WHEN GROUPING(st_b) = 0 THEN 'State'
+                    ELSE 'Platform' END                                AS dim,
+               COALESCE(age_b, inc_b, emp_b, st_b, pl_b)               AS seg,
+               COUNT(*) AS signups,
                COUNT(*) FILTER (WHERE cat IS NOT NULL)                AS rejected,
                COUNT(*) FILTER (WHERE cat = 'Internal (system checks)') AS internal,
                COUNT(*) FILTER (WHERE cat = 'Manual (credit team)')   AS manual,
                COUNT(*) FILTER (WHERE cat = 'Lender')                 AS lender
-        FROM _x GROUP BY 1, 2
+        FROM _x
+        GROUP BY GROUPING SETS ((age_b), (inc_b), (emp_b), (st_b), (pl_b))
         HAVING COUNT(*) >= {int(min_n)}
     """, flt.params)
+
+
+def _segment_values(a: str) -> str:
+    """VALUES list of (dimension, banded segment) for alias `a` — the same bands
+    as fetch_analysis_segments. Bands only, no raw PII."""
+    return f"""(VALUES
+        ('Age', CASE WHEN {a}.age IS NULL THEN 'Unknown'
+                     WHEN {a}.age < 21 THEN 'Under 21' WHEN {a}.age < 25 THEN '21-24'
+                     WHEN {a}.age < 30 THEN '25-29' WHEN {a}.age < 35 THEN '30-34'
+                     WHEN {a}.age < 45 THEN '35-44' WHEN {a}.age <= 58 THEN '45-58' ELSE 'Over 58' END),
+        ('Income', COALESCE(NULLIF({a}.income_range, ''), 'Unknown')),
+        ('Employment', COALESCE(NULLIF({a}.employment_type, ''), 'Unknown')),
+        ('State', COALESCE(NULLIF({a}.state, ''), 'Unknown')),
+        ('Platform', CASE WHEN {a}.is_app IS TRUE THEN 'App' WHEN {a}.is_app IS FALSE THEN 'Web' ELSE 'Unknown' END))"""
+
+
+def drill_where(*, cat: bool, pairs: bool, subset: str | None) -> str:
+    """Predicate over `_r r` selecting the rejections a deep-dive covers.
+      cat    -> r.cat = %(rcat)s                  (a category / reason page)
+      pairs  -> raw (journey, lender) reason pair in %(rj)s / %(rl)s (a reason page)
+      subset -> 'af_paid'   : only journeys that paid the assessment fee
+                'recovered' : only customers disbursed on any journey after this rejection
+    Only bound parameters appear in the text."""
+    w = ["r.cat IS NOT NULL"]
+    if cat:
+        w.append("r.cat = %(rcat)s")
+    if pairs:
+        w.append("(COALESCE(r.jrr, ''), COALESCE(r.lrr, '')) IN "
+                 "(SELECT u.a, u.b FROM unnest(%(rj)s::text[], %(rl)s::text[]) AS u(a, b))")
+    if subset == "af_paid":
+        w.append("r.af_paid IS TRUE")
+    elif subset == "recovered":
+        w.append("EXISTS (SELECT 1 FROM analytics.journey_facts g WHERE g.ckey = r.ckey "
+                 "AND g.disbursed IS TRUE AND g.disbursed_at > r.rej_at)")
+    return " AND ".join(w)
+
+
+def fetch_drill(flt, where: str) -> dict:
+    """Deep analysis of any slice of rejections (`where` from drill_where):
+    one row of JSON columns — totals, per-period series (count, AF, median
+    time), category / lender / step / channel / segment / score-band splits,
+    time-to-rejection buckets and the raw reason pairs (the service turns
+    them into readable reasons). Rates use the period's signups (same filters)."""
+    return run_query(f"""
+        WITH {_frame(flt.scope)},
+        _x AS MATERIALIZED (
+            SELECT r.* FROM _r r
+            WHERE {where} AND {flt.rej_in}
+        ),
+        _s AS MATERIALIZED (SELECT * FROM _r WHERE {flt.sig_in}),
+        _got AS (
+            SELECT ckey, MAX(disbursed_at) AS last_disb FROM analytics.journey_facts
+            WHERE disbursed IS TRUE AND ckey IN (SELECT ckey FROM _x) GROUP BY ckey
+        )
+        SELECT
+          (SELECT row_to_json(t) FROM (
+              SELECT COUNT(*) AS n,
+                     COUNT(*) FILTER (WHERE x.af_paid IS TRUE) AS af_n,
+                     COALESCE(SUM(x.af_amount) FILTER (WHERE x.af_paid IS TRUE), 0) AS af_amount,
+                     percentile_cont(0.5) WITHIN GROUP (ORDER BY x.hrs) AS med_hrs,
+                     percentile_cont(0.9) WITHIN GROUP (ORDER BY x.hrs) AS p90_hrs,
+                     COUNT(DISTINCT x.ckey) AS customers,
+                     COUNT(DISTINCT x.ckey) FILTER (WHERE g.last_disb > x.rej_at) AS recovered,
+                     COUNT(*) FILTER (WHERE x.submitted IS TRUE) AS reached_lender,
+                     MIN(x.rej_at) AS first_seen, MAX(x.rej_at) AS last_seen
+              FROM _x x LEFT JOIN _got g ON g.ckey = x.ckey) t)                       AS totals,
+          (SELECT COUNT(*) FROM _r WHERE cat IS NOT NULL AND {flt.rej_in})             AS all_rejected,
+          (SELECT COUNT(*) FROM _r WHERE cat = COALESCE(%(rcat)s::text, cat) AND {flt.rej_in}) AS cat_rejected,
+          (SELECT COUNT(*) FROM _s)                                                     AS signups,
+          (SELECT COALESCE(json_agg(t), '[]') FROM (
+              SELECT {flt.bucket(flt.rej_col)} AS period, COUNT(*) AS n,
+                     COALESCE(SUM(af_amount) FILTER (WHERE af_paid IS TRUE), 0) AS af_amount,
+                     percentile_cont(0.5) WITHIN GROUP (ORDER BY hrs) AS med_hrs
+              FROM _x GROUP BY 1) t)                                                   AS series,
+          (SELECT COALESCE(json_agg(t), '[]') FROM (
+              SELECT cat, COUNT(*) AS n,
+                     COUNT(*) FILTER (WHERE af_paid IS TRUE) AS af_n,
+                     COALESCE(SUM(af_amount) FILTER (WHERE af_paid IS TRUE), 0) AS af_amount,
+                     percentile_cont(0.5) WITHIN GROUP (ORDER BY hrs) AS med_hrs,
+                     percentile_cont(0.9) WITHIN GROUP (ORDER BY hrs) AS p90_hrs
+              FROM _x GROUP BY 1) t)                                                   AS cats,
+          (SELECT COALESCE(json_agg(t ORDER BY t.n DESC), '[]') FROM (
+              SELECT COALESCE(lender, '') AS lender, COUNT(*) AS n,
+                     COALESCE(SUM(af_amount) FILTER (WHERE af_paid IS TRUE), 0) AS af_amount,
+                     percentile_cont(0.5) WITHIN GROUP (ORDER BY hrs) AS med_hrs
+              FROM _x GROUP BY 1) t)                                                   AS lenders,
+          (SELECT COALESCE(json_agg(t), '[]') FROM (
+              SELECT cat, jrr, lrr, COUNT(*) AS n,
+                     COUNT(*) FILTER (WHERE af_paid IS TRUE) AS af_n,
+                     COALESCE(SUM(af_amount) FILTER (WHERE af_paid IS TRUE), 0) AS af_amount,
+                     SUM(hrs) AS sum_hrs
+              FROM _x GROUP BY 1, 2, 3) t)                                             AS pairs,
+          (SELECT COALESCE(json_agg(t), '[]') FROM (
+              SELECT {flt.bucket('signup_at')} AS period, COUNT(*) AS n FROM _s GROUP BY 1) t) AS sig_series,
+          (SELECT COALESCE(json_agg(t ORDER BY t.n DESC), '[]') FROM (
+              SELECT COALESCE(NULLIF(current_step, ''), 'unknown') AS step, COUNT(*) AS n,
+                     percentile_cont(0.5) WITHIN GROUP (ORDER BY hrs) AS med_hrs
+              FROM _x GROUP BY 1) t)                                                   AS steps,
+          (SELECT COALESCE(json_agg(t), '[]') FROM (
+              SELECT CASE WHEN hrs < 1 THEN 1 WHEN hrs < 24 THEN 2 WHEN hrs < 72 THEN 3
+                          WHEN hrs < 168 THEN 4 WHEN hrs < 720 THEN 5 ELSE 6 END AS bucket, COUNT(*) AS n
+              FROM _x GROUP BY 1) t)                                                   AS ttr,
+          (SELECT COALESCE(json_agg(t ORDER BY t.n DESC), '[]') FROM (
+              SELECT c.utm_source, c.n, s.signups FROM
+                (SELECT utm_source, COUNT(*) AS n FROM _x GROUP BY 1) c
+                LEFT JOIN (SELECT utm_source, COUNT(*) AS signups FROM _s GROUP BY 1) s USING (utm_source)
+              ORDER BY c.n DESC LIMIT 15) t)                                           AS channels
+    """, flt.params)[0]
+
+
+def fetch_drill_extra(flt, where: str) -> dict:
+    """The slow half of a deep-dive, loaded after the page renders: banded
+    segments (rate vs segment signups) and the customers' actual bureau-score
+    band (KYC join). Same slice as fetch_drill."""
+    return run_query(f"""
+        WITH {_frame(flt.scope)},
+        _x AS MATERIALIZED (
+            SELECT r.* FROM _r r
+            WHERE {where} AND {flt.rej_in}
+        ),
+        _s AS MATERIALIZED (SELECT * FROM _r WHERE {flt.sig_in}),
+        _xs AS (SELECT d.dim, d.seg FROM _x x CROSS JOIN LATERAL {_segment_values('x')} AS d(dim, seg)),
+        _ss AS (SELECT d.dim, d.seg FROM _s s CROSS JOIN LATERAL {_segment_values('s')} AS d(dim, seg)),
+        {_latest_score_cte('_x')}
+        SELECT
+          (SELECT COUNT(*) FROM _x)                                                     AS n,
+          (SELECT COALESCE(json_agg(t), '[]') FROM (
+              SELECT a.dim, a.seg, a.n, b.signups FROM
+                (SELECT dim, seg, COUNT(*) AS n FROM _xs GROUP BY 1, 2) a
+                JOIN (SELECT dim, seg, COUNT(*) AS signups FROM _ss GROUP BY 1, 2) b USING (dim, seg)
+              WHERE b.signups >= 50) t)                                                AS segments,
+          (SELECT COALESCE(json_agg(t), '[]') FROM (
+              SELECT CASE WHEN x.application_id IS NULL THEN 0 WHEN k.application_id IS NULL THEN 1
+                          WHEN k.score IS NULL OR k.score <= 0 THEN 2 WHEN k.score < 300 THEN 3
+                          WHEN k.score < 550 THEN 4 WHEN k.score < 650 THEN 5 WHEN k.score < 700 THEN 6
+                          WHEN k.score < 750 THEN 7 ELSE 8 END AS band,
+                     COUNT(*) AS n, AVG(k.score) FILTER (WHERE k.score > 0) AS avg_score
+              FROM _x x LEFT JOIN _k k ON k.application_id = x.application_id GROUP BY 1) t) AS score_bands
+    """, flt.params)[0]
 
 
 def fetch_analysis_options() -> dict:
