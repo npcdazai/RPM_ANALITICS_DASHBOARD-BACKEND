@@ -76,7 +76,7 @@ def get_funnel_standing(
     application appears once, so the stage counts sum to the population.
     """
     d_from, d_to = _parse_range(date_from, date_to)
-    key = f"funnel_standing_{d_from or 'all'}_{d_to or 'all'}"
+    key = f"funnel_standing_v2_{d_from or 'all'}_{d_to or 'all'}"   # v2: + cohort_funnel (02-Dec-2026)
     return cached_endpoint(key, lambda: svc.standing(d_from, d_to))
 
 

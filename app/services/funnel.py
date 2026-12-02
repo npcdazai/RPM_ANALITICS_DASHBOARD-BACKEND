@@ -39,6 +39,68 @@ SPLIT_FROM = "assessment_fee_payment"
 _SPLIT_INDEX = [c for c, _ in STAGES].index(SPLIT_FROM)
 
 
+# A.F. paid cohort funnel (02-Dec-2026): the journey after the fee, in order. A row's step codes are the
+# journey_workflows.current_step values that mean "sitting at this stage".
+COHORT_STAGES = [
+    ("AF",                   ("assessment_fee_payment",)),
+    ("PAN Verification",     ("pan_verification",)),
+    ("Professional Details", ("professional_details",)),
+    ("Consent Terms",        ("consent_terms",)),
+    ("Consent Signing",      ("consent_signing",)),
+    ("eKYC / CKYC",          ("ekyc_ckyc",)),
+    ("Selfie Match",         ("selfie_match",)),
+    ("Address Submission",   ("address_submission",)),
+    ("Credit Queue",         ("credit_queue",)),
+    ("Loan Application",     ("loan_application",)),
+    ("Bank Details",         ("bank_details",)),
+    ("Agreement Signing",    ("agreement_signing",)),
+    ("eNACH Mandate",        ("enach_mandate",)),
+    ("PDQ Check",            ("pdq_check",)),
+    ("Disbursement",         ("disbursement",)),
+]
+
+
+def cohort_funnel(rows) -> dict:
+    """A.F. paid cohort funnel from the /standing rows (one row per current_step with
+    applications / in_progress / rejected / completed for the A.F.-paid population).
+
+    Every A.F.-paid application sits at exactly one step, so walking the journey in order:
+      AF Base(stage)        = applications that reached this stage = previous stage's Passed Forward
+      WIP / Rejected        = applications sitting at this stage, in progress / rejected
+      Passed Forward(stage) = AF Base - WIP - Rejected (Disbursement: '-'; its completed = disbursed)
+    All percentages are a share of the TOTAL A.F.-paid applications, so the table never exceeds 100%
+    and never climbs back up. Applications whose step is not on the list (an earlier step such as
+    personal_details, an unknown new step, or no journey row at all) are shown in their own first
+    row, so that total = sum(WIP) + sum(Rejected) + Completed always holds."""
+    total = sum(int(r.get("applications") or 0) for r in rows)
+    listed = {c for _, codes in COHORT_STAGES for c in codes}
+    def agg(codes):
+        g = [r for r in rows if r.get("step_code") in codes]
+        return (sum(int(r.get("in_progress") or 0) for r in g), sum(int(r.get("rejected") or 0) for r in g),
+                sum(int(r.get("completed") or 0) for r in g), sum(int(r.get("applications") or 0) for r in g))
+    out, base = [], total
+    other = [r for r in rows if r.get("step_code") not in listed]
+    o_apps = sum(int(r.get("applications") or 0) for r in other)
+    if o_apps:   # earlier / unknown step or no journey: they never got to the post-fee journey
+        o_rej = sum(int(r.get("rejected") or 0) for r in other)
+        out.append({"stage": "Other / earlier step", "base": base, "passed": base - o_apps,
+                    "wip": o_apps - o_rej, "rejected": o_rej, "completed": 0})
+        base -= o_apps
+    for i, (label, codes) in enumerate(COHORT_STAGES):
+        wip, rej, comp, apps = agg(codes)
+        last = i == len(COHORT_STAGES) - 1
+        if last:   # sitting at disbursement: completed = disbursed, the rest still in progress
+            wip = apps - rej - comp
+        out.append({"stage": label, "base": base, "passed": None if last else base - wip - rej,
+                    "wip": wip, "rejected": rej, "completed": comp if last else 0})
+        base -= wip + rej
+    for r in out:
+        for k in ("base", "passed", "wip", "rejected", "completed"):
+            r[f"{k}_pct"] = _pct(r[k], total) if r[k] is not None else None
+    disbursed = out[-1]["completed"]
+    return {"total": total, "disbursed": disbursed, "disbursed_pct": _pct(disbursed, total), "rows": out}
+
+
 def _pct(num, den):
     return round(num / den * 100, 2) if den else None
 
@@ -210,6 +272,7 @@ def standing(date_from, date_to) -> dict:
 
     return {
         "stages": stages_list,
+        "cohort_funnel": cohort_funnel(rows),
         "summary": {
             "total": total,
             "placed": placed,
