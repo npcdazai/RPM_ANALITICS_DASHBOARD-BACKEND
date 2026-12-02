@@ -16,6 +16,7 @@ Preserves the `/today` quirks verbatim:
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
+from app.services._sql.disbursed import LOAN_STATUS_SQL, completed_disbursal
 from app.services._sql.platform import platform_cte, pf_users
 from app.repositories import overview as repo
 from app.repositories import rollups
@@ -123,7 +124,7 @@ def today(platform: str) -> dict:
             ) AS rn
         FROM lending_loan_disbursements d
         JOIN lending_loans l ON l.loan_id = d.loan_id
-        WHERE d.status = 'completed'
+        WHERE d.status = 'completed' AND l.status IN {LOAN_STATUS_SQL}
     ),
     _disb_filtered AS (
         SELECT * FROM _disb WHERE 1 = 1 {pf_lid}
@@ -176,13 +177,13 @@ def range_summary(date_from, date_to, platform: str) -> dict:
         su_filter  = f"created_at >= '{date_from}'::date AND created_at < '{date_to}'::date + INTERVAL '1 day' {pf_ph}"
         kyc_filter = f"created_at >= '{date_from}'::date AND created_at < '{date_to}'::date + INTERVAL '1 day' {pf_uid}"
         fee_filter = f"assessment_fee_confirmed = true AND processing_fee_paid_at >= '{date_from}'::date AND processing_fee_paid_at < '{date_to}'::date + INTERVAL '1 day' {pf_uid}"
-        dis_filter = f"status = 'completed' AND disbursed_at >= '{date_from}'::date AND disbursed_at < '{date_to}'::date + INTERVAL '1 day' {pf_lid}"
+        dis_filter = f"{completed_disbursal()} AND disbursed_at >= '{date_from}'::date AND disbursed_at < '{date_to}'::date + INTERVAL '1 day' {pf_lid}"
         rep_filter = f"payment_type = 'loan_repayment' AND status = 'completed' AND completed_at >= '{date_from}'::date AND completed_at < '{date_to}'::date + INTERVAL '1 day' {pf_uid}"
     else:
         su_filter  = f"created_at >= CURRENT_DATE {pf_ph}"
         kyc_filter = f"created_at >= CURRENT_DATE {pf_uid}"
         fee_filter = f"assessment_fee_confirmed = true AND processing_fee_paid_at >= CURRENT_DATE {pf_uid}"
-        dis_filter = f"status = 'completed' AND disbursed_at >= CURRENT_DATE {pf_lid}"
+        dis_filter = f"{completed_disbursal()} AND disbursed_at >= CURRENT_DATE {pf_lid}"
         rep_filter = f"payment_type = 'loan_repayment' AND status = 'completed' AND completed_at >= CURRENT_DATE {pf_uid}"
 
     row = repo.fetch_range(cte, su_filter, kyc_filter, fee_filter, dis_filter, rep_filter)

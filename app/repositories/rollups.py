@@ -35,6 +35,7 @@ import time
 import psycopg2
 
 from app.core.database import run_query
+from app.services._sql.disbursed import completed_disbursal
 
 logger = logging.getLogger("rpm.rollups")
 
@@ -144,7 +145,7 @@ HEADLINE_KPIS: dict[str, tuple] = {
              "payment_type = 'assessment_fee' AND status = 'completed' AND NOT COALESCE(is_simulation, FALSE) AND completed_at IS NOT NULL",
              [("amount", "amount")]),
     "disbursed": ("disbursed", "lending_loan_disbursements", "disbursed_at",
-                  "status = 'completed' AND disbursed_at IS NOT NULL",
+                  f"{completed_disbursal()} AND disbursed_at IS NOT NULL",
                   [("amount", "amount"), ("amount2", "net_disbursed_amount")]),
 }
 

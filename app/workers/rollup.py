@@ -63,6 +63,7 @@ from app.services._sql.journeys import (
     phone_hash_expr,
 )
 from app.services._sql.loan_book import LOAN_BOOK_REFRESH_SQL
+from app.services._sql.disbursed import completed_disbursal
 
 logger = logging.getLogger("rpm.rollup")
 
@@ -127,8 +128,10 @@ SPECS: tuple[MetricSpec, ...] = (
     MetricSpec("af_confirmed_created", "billing_assessment_fees", "created_at", "funnel",
                where="assessment_fee_confirmed = true"),
     MetricSpec("loans_created", "lending_loans", "created_at", "funnel"),
+    # 02-Dec-2026: a disbursal counts only when its loan is active/closed/overdue
+    # (EXISTS on lending_loans, so the watermark source stays this table).
     MetricSpec("disbursed", "lending_loan_disbursements", "disbursed_at", "disbursements",
-               where="status = 'completed'",
+               where=completed_disbursal(),
                amount="SUM(amount)", amount2="SUM(net_disbursed_amount)",
                amount_n="COUNT(amount)"),
     MetricSpec("repayments", "billing_payments", "completed_at", "repayments",

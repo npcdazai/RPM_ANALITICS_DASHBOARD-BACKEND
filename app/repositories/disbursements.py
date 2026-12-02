@@ -5,6 +5,9 @@ MUST pass canonical YYYY-MM-DD strings. Same pattern as fees.py.
 """
 from app.core.database import run_query
 from app.repositories import rollups
+from app.services._sql.disbursed import LOAN_STATUS_SQL, completed_disbursal
+
+_DONE = completed_disbursal()   # completed row AND loan active/closed/overdue
 
 
 def _rollup_or_live(rows, sql: str):
@@ -12,20 +15,20 @@ def _rollup_or_live(rows, sql: str):
     return rows if rows is not None else run_query(sql)
 
 
-_SQL_MONTHLY = """
+_SQL_MONTHLY = f"""
     SELECT TO_CHAR(disbursed_at, 'YYYY-MM') AS month,
            COUNT(*) AS cnt,
            SUM(amount) AS gross,
            SUM(net_disbursed_amount) AS net
     FROM lending_loan_disbursements
-    WHERE status = 'completed' AND disbursed_at IS NOT NULL
+    WHERE {_DONE} AND disbursed_at IS NOT NULL
     GROUP BY 1 ORDER BY 1
 """
 
-_SQL_DAILY = """
+_SQL_DAILY = f"""
     SELECT disbursed_at::date AS day, COUNT(*) AS cnt, SUM(amount) AS total
     FROM lending_loan_disbursements
-    WHERE status = 'completed' AND disbursed_at IS NOT NULL
+    WHERE {_DONE} AND disbursed_at IS NOT NULL
     GROUP BY 1 ORDER BY 1
 """
 
@@ -35,7 +38,7 @@ _SQL_STATUS = """
     GROUP BY 1 ORDER BY 2 DESC
 """
 
-_SQL_TICKET_BUCKETS = """
+_SQL_TICKET_BUCKETS = f"""
     SELECT
         CASE
             WHEN amount < 3000 THEN '<3K'
@@ -48,13 +51,13 @@ _SQL_TICKET_BUCKETS = """
         END AS bucket,
         COUNT(*) AS cnt
     FROM lending_loan_disbursements
-    WHERE status = 'completed' AND amount IS NOT NULL
+    WHERE {_DONE} AND amount IS NOT NULL
     GROUP BY 1
 """
 
 # Separate alias ("count" vs "cnt") because the /summary payload uses "count"
 # while /ticket-buckets uses "cnt". Kept distinct to preserve response shape.
-_SQL_TICKET_BUCKETS_COUNT_ALIAS = """
+_SQL_TICKET_BUCKETS_COUNT_ALIAS = f"""
     SELECT
         CASE
             WHEN amount < 3000 THEN '<3K'
@@ -67,17 +70,17 @@ _SQL_TICKET_BUCKETS_COUNT_ALIAS = """
         END AS bucket,
         COUNT(*) AS count
     FROM lending_loan_disbursements
-    WHERE status = 'completed' AND amount IS NOT NULL
+    WHERE {_DONE} AND amount IS NOT NULL
     GROUP BY 1
 """
 
-_SQL_TICKET_AMOUNTS = """
+_SQL_TICKET_AMOUNTS = f"""
     SELECT amount
     FROM lending_loan_disbursements
-    WHERE status = 'completed' AND amount IS NOT NULL
+    WHERE {_DONE} AND amount IS NOT NULL
 """
 
-_SQL_HOURLY = """
+_SQL_HOURLY = f"""
     SELECT
         EXTRACT(HOUR FROM disbursed_at) AS hour,
         COUNT(*) FILTER (WHERE disbursed_at >= CURRENT_DATE)                           AS today,
@@ -87,17 +90,17 @@ _SQL_HOURLY = """
         COALESCE(SUM(amount) FILTER (WHERE disbursed_at >= CURRENT_DATE - INTERVAL '1 day'
                                        AND disbursed_at <  CURRENT_DATE), 0)           AS yesterday_amt
     FROM lending_loan_disbursements
-    WHERE status = 'completed'
+    WHERE {_DONE}
       AND disbursed_at >= CURRENT_DATE - INTERVAL '1 day'
     GROUP BY 1 ORDER BY 1
 """
 
-_SQL_KPI_MONTHLY_AGG = """
+_SQL_KPI_MONTHLY_AGG = f"""
     SELECT COUNT(*) AS cnt,
            COALESCE(SUM(amount), 0) AS gross,
            COALESCE(SUM(net_disbursed_amount), 0) AS net
     FROM lending_loan_disbursements
-    WHERE status = 'completed' AND disbursed_at IS NOT NULL
+    WHERE {_DONE} AND disbursed_at IS NOT NULL
 """
 
 _SQL_KPI_PENDING = """
@@ -245,6 +248,7 @@ def fetch_lender_rollup(
         FROM public.lending_loan_disbursements d
         JOIN public.lending_loans l ON l.loan_id = d.loan_id
         WHERE d.status = 'completed'
+          AND l.status IN {LOAN_STATUS_SQL}   -- genuinely disbursed loans only
           AND d.transaction_id IS NOT NULL
           AND (d.disbursed_at AT TIME ZONE 'Asia/Kolkata')::date >= '{last_30_str}'::date
         GROUP BY l.lender_name

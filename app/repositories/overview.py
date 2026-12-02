@@ -9,6 +9,7 @@ so the SQL side has no datetime / domain dependencies.
 # the same source as the Intel pages, instead of billing_assessment_fees.assessment_fee_confirmed (that flag lags:
 # Nov 87,775 flagged vs 87,906 paid). The subquery keeps the old column names so the queries below are unchanged.
 from app.core.database import run_query
+from app.services._sql.disbursed import LOAN_STATUS_SQL, completed_disbursal
 from app.repositories import rollups
 
 
@@ -57,7 +58,7 @@ def fetch_kpis(cte: str, pf_ph: str, pf_uid: str, pf_lid: str) -> dict:
         row = _kpis_from_rollups()
         if row is not None:
             return row
-    done = "status = 'completed' AND disbursed_at IS NOT NULL"
+    done = f"{completed_disbursal()} AND disbursed_at IS NOT NULL"
     return run_query(f"""
         {cte}
         SELECT u.total_signups, k.total_kyc, f.total_fees, f.total_fees_amt,
@@ -146,7 +147,7 @@ def fetch_today(full_cte: str, pf_ph: str, pf_uid: str, pf_lid: str) -> dict:
                    COALESCE(SUM(amount) FILTER (WHERE disbursed_at >= CURRENT_DATE), 0) AS today_disb_amt,
                    COALESCE(SUM(amount) FILTER (WHERE disbursed_at < CURRENT_DATE), 0) AS yesterday_disb_amt
             FROM lending_loan_disbursements
-            WHERE status = 'completed' AND disbursed_at >= CURRENT_DATE - INTERVAL '1 day' {pf_lid}
+            WHERE {completed_disbursal()} AND disbursed_at >= CURRENT_DATE - INTERVAL '1 day' {pf_lid}
         )
         SELECT
             (SELECT today_signups FROM _su) AS today_signups,
@@ -264,7 +265,7 @@ def fetch_platform_rest(d_rep: str, fee_lo: str, fee_hi: str) -> dict:
                                       ORDER BY d.disbursed_at ASC, d.loan_id ASC) AS rn
             FROM lending_loan_disbursements d
             JOIN lending_loans l ON l.loan_id = d.loan_id
-            WHERE d.transaction_id IS NOT NULL
+            WHERE d.status = 'completed' AND l.status IN {LOAN_STATUS_SQL}
         ),
         _db AS (
             SELECT COUNT(*) AS dis_all, COALESCE(SUM(amount), 0) AS dis_amt_all,
@@ -392,7 +393,7 @@ def fetch_platform_summary(d_su: str, d_rep: str, fee_lo: str, fee_hi: str, *, l
                 ) AS rn
             FROM lending_loan_disbursements d
             JOIN lending_loans l ON l.loan_id = d.loan_id
-            WHERE d.transaction_id IS NOT NULL
+            WHERE d.status = 'completed' AND l.status IN {LOAN_STATUS_SQL}
         ),
         _disb_breakdown AS (
             SELECT
@@ -446,11 +447,11 @@ _SQL_MONTHLY_FEES = """
     GROUP BY 1 ORDER BY 1
 """
 
-_SQL_MONTHLY_DISB = """
+_SQL_MONTHLY_DISB = f"""
     SELECT TO_CHAR(disbursed_at, 'YYYY-MM') AS month,
            COUNT(*) AS cnt, SUM(amount) AS total, SUM(net_disbursed_amount) AS net
     FROM lending_loan_disbursements
-    WHERE status = 'completed' AND disbursed_at IS NOT NULL
+    WHERE {completed_disbursal()} AND disbursed_at IS NOT NULL
     GROUP BY 1 ORDER BY 1
 """
 
