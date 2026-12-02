@@ -616,15 +616,22 @@ def incremental_facts(conn) -> tuple[int, bool]:
 
 
 def backfill_facts(conn) -> int:
+    """Rebuild every journey fact. Each batch REPLACES its journey_id range in
+    one transaction (DELETE + INSERT), so the table is never empty or partial
+    while it runs: readers see old rows until a batch commits, then new ones
+    (02-Dec-2026; it used to DELETE the whole table up front and commit, which
+    left the dashboards on partial data for the whole backfill). Facts outside
+    every range (journeys deleted at the source) are purged at the end."""
     with conn.cursor() as cur:
         started = _db_now(cur)
-        cur.execute("DELETE FROM analytics.journey_facts")
         cur.execute(
             "SELECT workflow_id FROM (SELECT workflow_id, row_number() OVER (ORDER BY workflow_id) AS rn "
             "FROM journey_workflows) t WHERE (rn - 1) %% %s = 0 ORDER BY workflow_id",
             (FACT_BATCH,),
         )
         bounds = [r[0] for r in cur.fetchall()]
+        if not bounds:
+            cur.execute("DELETE FROM analytics.journey_facts")
     conn.commit()
     total = 0
     for i, lo in enumerate(bounds):
@@ -633,9 +640,13 @@ def backfill_facts(conn) -> int:
         users = ("o.user_id IN (SELECT jw.user_id FROM journey_workflows jw WHERE jw.workflow_id >= %(lo)s"
                  + (" AND jw.workflow_id < %(hi)s" if hi else "") + ")")
         with conn.cursor() as cur:
+            cur.execute("DELETE FROM analytics.journey_facts WHERE journey_id >= %(lo)s"
+                        + (" AND journey_id < %(hi)s" if hi else ""), {"lo": lo, "hi": hi})
             cur.execute(_facts_insert_sql(rng, users), {"lo": lo, "hi": hi, "pepper": PHONE_PEPPER})
             total += cur.rowcount
         conn.commit()
+        logger.info("backfill journey_facts batch %d/%d: %d rows so far", i + 1, len(bounds), total)
+    purge_deleted_facts(conn)   # below the first bound / deleted / now a test user
     with conn.cursor() as cur:
         # Cross-journey flags need the whole frame, so they run once at the end.
         refresh_customer_flags(cur, "TRUE")
