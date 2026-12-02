@@ -23,7 +23,8 @@ def _rollup_or_live(rows, sql: str):
 
 # ── /stages (cohort mode) ─────────────────────────────────────────────────────
 def fetch_stages_cohort(date_from, date_to, codes: list[str]) -> list[dict]:
-    """Cohort funnel: users who signed up in the range + their latest journey.
+    """Cohort funnel: users who signed up in the range + the furthest point any of their
+    journeys reached (02-Dec-2026; AF from payments, disbursal from disbursed loans).
 
     The cohort is the users whose sign-up (core_users.created_at) falls on an
     IST day in the range. 02-Dec-2026: read straight from core_users with an
@@ -48,47 +49,66 @@ def fetch_stages_cohort(date_from, date_to, codes: list[str]) -> list[dict]:
             FROM core_users u
             {u_where}
         ),
+        -- 02-Dec-2026: a user is placed at the FURTHEST point reached on ANY of their applications,
+        -- not only the latest one (a user disbursed on an earlier application, then starting a new
+        -- one, was counted at the new one's first step: Nov 3,537 disbursed vs 3,889 in the DB).
         wf AS (
-            SELECT c.user_id, w.current_step, w.overall_status,
-                   array_position(%(codes)s::text[], w.current_step) AS cur_idx
+            SELECT c.user_id, w.current_step, w.overall_status, w.cur_idx, w.prog
             FROM cohort c
             LEFT JOIN LATERAL (
-                SELECT w2.current_step, w2.overall_status
+                SELECT w2.current_step, w2.overall_status,
+                       array_position(%(codes)s::text[], w2.current_step) AS cur_idx,
+                       CASE WHEN w2.overall_status = 'completed' AND w2.current_step = 'disbursement'
+                                THEN %(n_stages)s
+                            ELSE COALESCE(array_position(%(codes)s::text[], w2.current_step) - 1, 1) END AS prog
                 FROM journey_workflows w2
                 WHERE w2.user_id = c.user_id
-                ORDER BY w2.created_at DESC
+                ORDER BY prog DESC, w2.created_at DESC
                 LIMIT 1
             ) w ON TRUE
         ),
+        -- AF from the actual completed, non-simulated payments (same source as the Fees page and Intel),
+        -- not the lagging billing_assessment_fees.assessment_fee_confirmed flag.
+        af AS (
+            SELECT c.user_id, MAX(b.completed_at) AS paid_at
+            FROM cohort c
+            JOIN billing_payments b ON b.user_id = c.user_id
+             AND b.payment_type = 'assessment_fee' AND b.status = 'completed'
+             AND NOT COALESCE(b.is_simulation, false)
+            GROUP BY 1
+        ),
+        -- a genuinely disbursed loan counts as disbursed even when the journey row lags
+        disb AS (
+            SELECT DISTINCT c.user_id
+            FROM cohort c
+            JOIN lending_loans l ON l.borrower_id = c.user_id AND l.status IN {LOAN_STATUS_SQL}
+            JOIN lending_loan_disbursements d ON d.loan_id = l.loan_id AND d.status = 'completed'
+        ),
         fee AS (
-            SELECT c.user_id,
+            SELECT af.user_id,
                    EXISTS (
                        SELECT 1 FROM lending_loans l
-                       WHERE l.borrower_id = c.user_id
-                         AND l.created_at < f.paid_at
+                       WHERE l.borrower_id = af.user_id
+                         AND l.created_at < af.paid_at
                    ) AS is_repeat
-            FROM cohort c
-            JOIN LATERAL (
-                SELECT MAX(b.processing_fee_paid_at) AS paid_at
-                FROM billing_assessment_fees b
-                WHERE b.user_id = c.user_id
-                  AND b.assessment_fee_confirmed = true
-            ) f ON f.paid_at IS NOT NULL
+            FROM af
         ),
-        u AS (
-            SELECT wf.user_id,
+        u0 AS (
+            SELECT wf.user_id, wf.cur_idx, wf.overall_status,
                    COALESCE(fee.is_repeat, false) AS is_repeat,
                    (fee.user_id IS NOT NULL)      AS fee_matched,
-                   CASE WHEN wf.overall_status = 'completed'
-                         AND wf.current_step = 'disbursement' THEN %(n_stages)s
-                        WHEN wf.cur_idx IS NULL              THEN 1
-                        ELSE wf.cur_idx - 1 END           AS done_n,
-                   CASE WHEN wf.overall_status = 'rejected'
-                        THEN wf.cur_idx END                AS rejected_idx,
-                   CASE WHEN wf.overall_status = 'in_progress'
-                        THEN wf.cur_idx END                AS pending_idx
+                   GREATEST(COALESCE(wf.prog, 1),
+                            CASE WHEN fee.user_id IS NOT NULL THEN %(af_idx)s END,
+                            CASE WHEN disb.user_id IS NOT NULL THEN %(n_stages)s END) AS done_n
             FROM wf
-            LEFT JOIN fee ON fee.user_id = wf.user_id
+            LEFT JOIN fee  ON fee.user_id  = wf.user_id
+            LEFT JOIN disb ON disb.user_id = wf.user_id
+        ),
+        u AS (   -- rejected / waiting at a stage only if the user has not got past it another way
+            SELECT user_id, is_repeat, fee_matched, done_n,
+                   CASE WHEN overall_status = 'rejected'    AND done_n < cur_idx THEN cur_idx END AS rejected_idx,
+                   CASE WHEN overall_status = 'in_progress' AND done_n < cur_idx THEN cur_idx END AS pending_idx
+            FROM u0
         )
         SELECT g.i                                                        AS idx,
                COUNT(*)                                                    AS cohort_users,
@@ -102,7 +122,8 @@ def fetch_stages_cohort(date_from, date_to, codes: list[str]) -> list[dict]:
         CROSS JOIN u
         GROUP BY 1
         ORDER BY 1
-    """, {**params, "codes": codes, "n_stages": len(codes)})
+    """, {**params, "codes": codes, "n_stages": len(codes),
+          "af_idx": codes.index("assessment_fee_payment") + 1})
 
 
 # ── /stages (activity mode) ───────────────────────────────────────────────────

@@ -152,7 +152,7 @@ def _stages_cohort(date_from, date_to) -> dict:
             "anchor_stage": "A.F. Paid",
             "mode": "cohort",
             "unit": "users",
-            "source": "core_users (signed up in range) + latest journey",
+            "source": "core_users (signed up in range) + furthest journey, AF payments, disbursed loans",
             "cohort": "signup_day_ist",
         },
     }
