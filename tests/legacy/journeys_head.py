@@ -5,8 +5,10 @@
 # Phase −1 / §0.2, docs/intel/DEFINITIONS.md):
 #   * IST conversion: `ts AT TIME ZONE 'Asia/Kolkata'` (was 'UTC' → IST,
 #     which bucketed timestamptz values by UTC day);
-#   * disbursed_at: COALESCE(kyc_profiles.lender_last_sync_at, disbursed_at)
-#     (the portal's definition).
+#   * disbursed_at: the disbursal DATE of the completed disbursement row, with
+#     the time of day from kyc_profiles.lender_last_sync_at only when that falls
+#     on the same date (02-Dec-2026; was COALESCE(lender_last_sync_at, disbursed_at));
+#   * LEFT JOIN core_users (02-Dec-2026; journeys with no user row were dropped).
 """Journey-grain CTE builder.
 
 Mirrors Manish's `intel/data.py::JOURNEY_SQL` + derived flag block
@@ -79,11 +81,12 @@ def journeys_cte(channel: str = "all") -> str:
             l.status AS loan_status,
             (l.closed_at {_IST}) AS closed_at,
             CASE WHEN d.loan_id IS NOT NULL
-                 THEN (COALESCE(k.lender_last_sync_at, d.disbursed_at) {_IST}) END AS disbursed_at,
+                 THEN CASE WHEN (k.lender_last_sync_at {_IST})::date = (d.disbursed_at {_IST})::date
+                           THEN (k.lender_last_sync_at {_IST}) ELSE (d.disbursed_at {_IST}) END END AS disbursed_at,
             t.principal_amount,
             t.processing_fee
         FROM journey_workflows w
-        JOIN core_users u ON u.user_id = w.user_id
+        LEFT JOIN core_users u ON u.user_id = w.user_id
         LEFT JOIN journey_workflow_utm utm ON utm.workflow_id = w.workflow_id
         LEFT JOIN LATERAL (
             SELECT k2.kyc_id FROM kyc_profiles k2

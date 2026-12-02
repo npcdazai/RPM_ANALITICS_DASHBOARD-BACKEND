@@ -12,6 +12,7 @@ list — kept out of this module so the business ordering lives next to the
 derivation logic in services/funnel.py.
 """
 from app.core.database import run_query
+from app.services._sql.disbursed import LOAN_STATUS_SQL, completed_disbursal
 from app.repositories import rollups
 
 
@@ -142,7 +143,7 @@ def fetch_activity(date_from, date_to) -> list[dict]:
                      AND l2.created_at < l.created_at))
         FROM lending_loan_disbursements d
         JOIN lending_loans l ON l.loan_id = d.loan_id
-        WHERE d.status = 'completed'
+        WHERE d.status = 'completed' AND l.status IN {LOAN_STATUS_SQL}
           AND {_in('d.disbursed_at')}
 
         UNION ALL
@@ -224,7 +225,8 @@ def fetch_counts_loans(date_from, date_to) -> dict:
     row = run_query(f"""
         SELECT
             COUNT(DISTINCT l.loan_id) AS loans_applied,
-            COUNT(DISTINCT CASE WHEN d.status = 'completed' THEN d.loan_id END) AS disbursed
+            COUNT(DISTINCT CASE WHEN d.status = 'completed' AND l.status IN {LOAN_STATUS_SQL}
+                                THEN d.loan_id END) AS disbursed
         FROM lending_loans l
         LEFT JOIN lending_loan_disbursements d ON d.loan_id = l.loan_id
         WHERE 1=1 {_d('l.created_at', date_from, date_to)}
@@ -300,10 +302,10 @@ def fetch_monthly_loans() -> list[dict]:
 
 # 01-Dec-2026 (validation F6): loans actually disbursed per month, shown next to "Loan Applied"
 # (which counts every loan record created, incl. rejected: Nov 9,912 applied vs 6,223 disbursed).
-_SQL_MONTHLY_DISBURSED = """
+_SQL_MONTHLY_DISBURSED = f"""
     SELECT TO_CHAR(disbursed_at, 'YYYY-MM') AS month, COUNT(*) AS cnt
     FROM lending_loan_disbursements
-    WHERE status = 'completed' AND disbursed_at IS NOT NULL
+    WHERE {completed_disbursal()} AND disbursed_at IS NOT NULL
     GROUP BY 1 ORDER BY 1
 """
 

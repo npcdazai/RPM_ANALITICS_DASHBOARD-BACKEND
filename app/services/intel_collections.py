@@ -80,13 +80,17 @@ def collection_target_sections(rules, f, L, rep, now) -> list[dict]:
                        "uploaded day-wise file where present, otherwise the monthly collection target split equally.")]
 
 
-def needs(rules) -> list[dict]:
-    n = [I.need("Overdue data", "DPD buckets, NPA and agency work start once EMIs pass their due date (first EMIs mid-October)",
-                "nothing to do — fills in automatically")]
+def needs(rules, n_overdue: int = 0) -> list[dict]:
+    n = []
+    if not n_overdue:   # 01-Dec-2026: only while no loan is past its due date
+        n.append(I.need("Overdue data", "DPD buckets, NPA and agency work start once EMIs pass their due date (first EMIs mid-October)",
+                        "nothing to do — fills in automatically"))
     if not any((t or {}).get("coll_amount") for t in (rules.get("targets") or {}).values()):
         n.append(I.need("Collection target", "collection target vs actual is empty",
                         "enter a monthly Collection ₹ above or upload day-wise targets"))
-    n.append(I.need("NACH presentment results", "almost every repayment shows as Manual; only 1 NACH presentment has succeeded so far",
+    n.append(I.need("NACH presentment results",
+                    "almost every repayment shows as Manual: of 1,084 'successful' NACH presentments only 19 collected money "
+                    "(lending_mandates.collected_amount is 0 for the rest)",
                     "if NACH debits are recorded elsewhere (lender file / Easebuzz), share that source"))
     return n
 
@@ -262,4 +266,4 @@ def page(f: dict) -> dict:
                      kpi("Earliest upcoming due date",
                          min(x["due_at"] for x in nyd).strftime("%d %b %Y") if nyd else None, "text")],
             "sections": sections,
-            "needs": needs(rules)}
+            "needs": needs(rules, len(od))}

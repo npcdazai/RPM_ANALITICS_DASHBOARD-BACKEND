@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from app.routers import overview, funnel, utm, dropoff, credit, bre, signups, kyc, fees, disbursements, repayments, rejections, campaign
+from app.routers import kpis
 from app.routers import admin_permissions, auth, auth_admin, auth_permissions, auth_roles, events, executive_overview
 from app.routers import (
     intel_book, intel_campaigns, intel_core, intel_exports, intel_funnel, intel_ops, intel_period,
@@ -139,6 +140,7 @@ for _router, _prefix, _tag, _perm in (
     (rejections.router, "/api/rejections", "Rejections", "dash.rejections"),
     (campaign.router, "/api/campaign", "Campaign", "dash.campaign"),
     (repayments.router, "/api/repayments", "Repayments", "dash.repayments"),
+    (kpis.router, "/api/kpis", "KPIs", "dash.overview"),   # Overview cards -> KPI detail -> drill-down
 ):
     app.include_router(_router, prefix=_prefix, tags=[_tag], dependencies=_page(_perm))
 # Overview checks per route: /hourly-fees is shared with the Fees page.

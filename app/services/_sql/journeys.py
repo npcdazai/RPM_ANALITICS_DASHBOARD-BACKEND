@@ -135,9 +135,9 @@ def journeys_raw_sql(*, wf_filter: str = "TRUE", user_filter: str = "TRUE",
 
     The caller adds the platform / test-user WHERE clause.
 
-    `disbursed_at` follows the portal (data.py:56):
-    COALESCE(kyc_profiles.lender_last_sync_at, disbursements.disbursed_at),
-    only when a completed disbursement row exists. The disbursement row's own
+    `disbursed_at` (02-Dec-2026): the disbursal DATE of the completed disbursement row, with the time of day
+    from kyc_profiles.lender_last_sync_at when that falls on the same date (the last-sync time alone moved
+    105 loans into other months); only when a completed disbursement row exists. The disbursement row's own
     timestamp is kept as `disbursed_txn_at` in the extended frame. See
     docs/intel/DEFINITIONS.md for the comparison that drove this choice.
 
@@ -199,14 +199,18 @@ def journeys_raw_sql(*, wf_filter: str = "TRUE", user_filter: str = "TRUE",
             l.loan_id,
             l.status AS loan_status,
             (l.closed_at {_IST}) AS closed_at,
+            -- 02-Dec-2026: the DAY comes from the disbursement row (= MIS / Disbursements page). kyc.lender_last_sync_at
+            -- is a LAST-sync time that moves on every re-sync (105 loans sat in the wrong month); it is used only for the
+            -- time of day, and only when it falls on the disbursal date.
             CASE WHEN d.loan_id IS NOT NULL
-                 THEN (COALESCE(k.lender_last_sync_at, d.disbursed_at) {_IST}) END AS disbursed_at,
+                 THEN CASE WHEN (k.lender_last_sync_at {_IST})::date = (d.disbursed_at {_IST})::date
+                           THEN (k.lender_last_sync_at {_IST}) ELSE (d.disbursed_at {_IST}) END END AS disbursed_at,
             t.principal_amount,
             t.processing_fee
             {_EXT_COLS if extended else ""}
             {extra_cols}
         FROM {wf_src} w
-        JOIN core_users u ON u.user_id = w.user_id
+        LEFT JOIN core_users u ON u.user_id = w.user_id   -- 02-Dec-2026: keep journeys whose user row is missing (2 loans)
         LEFT JOIN journey_workflow_utm utm ON utm.workflow_id = w.workflow_id
         LEFT JOIN LATERAL (
             SELECT k2.kyc_id FROM kyc_profiles k2

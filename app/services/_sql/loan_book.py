@@ -54,6 +54,12 @@ WITH _rep AS (
     FROM lending_mandates m
     WHERE m.presentment_status = 'success' AND COALESCE(m.collected_amount, 0) > 0
       AND m.loan_id IN (SELECT loan_id FROM _lb)
+      -- 01-Dec-2026: every NACH debit that collected money (19, ₹1,08,809) is ALSO booked in
+      -- billing_payments; without this check those repayments are counted twice
+      AND NOT EXISTS (SELECT 1 FROM billing_payments b
+                      WHERE b.loan_id = m.loan_id AND b.payment_type = 'loan_repayment'
+                        AND b.status = 'completed' AND ABS(b.amount - m.collected_amount) < 1
+                        AND ABS(EXTRACT(EPOCH FROM b.completed_at - m.presentment_updated_at)) < 3 * 86400)
 ),
 _c AS (
     SELECT r.*,

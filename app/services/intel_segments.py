@@ -38,9 +38,11 @@ _SEG_EXPR = {
                "THEN 'Re-application' ELSE 'First application' END"),
 }
 
-NEEDS = [I.need("Bureau score & income amount",
-                "segments by credit score / exact income are not possible (score is 0 for everyone)",
-                "backend to store the bureau score and declared income in kyc_credit_scores / kyc_employment"),
+NEEDS = [I.need("Bureau score in the segments",   # 01-Dec-2026: scores exist now (56k KYCs since late Oct)
+                "kyc_credit_scores now has real scores for ~56k KYCs, but journey_facts has no score column yet",
+                "add kyc_credit_scores.score to journey_facts (rollup) and a 'Bureau score' segment, as on the QM portal"),
+         I.need("Exact income amount", "only the income RANGE is captured; kyc_employment.monthly_income is empty for every customer",
+                "backend to store the declared monthly income in kyc_employment.monthly_income"),
          I.need("Loan purpose", "every application says 'other' / 'Pre-approved limit utilization'",
                 "capture the real purpose in the app")]
 

@@ -35,6 +35,7 @@ import time
 import psycopg2
 
 from app.core.database import run_query
+from app.services._sql.disbursed import completed_disbursal
 
 logger = logging.getLogger("rpm.rollups")
 
@@ -144,7 +145,7 @@ HEADLINE_KPIS: dict[str, tuple] = {
              "payment_type = 'assessment_fee' AND status = 'completed' AND NOT COALESCE(is_simulation, FALSE) AND completed_at IS NOT NULL",
              [("amount", "amount")]),
     "disbursed": ("disbursed", "lending_loan_disbursements", "disbursed_at",
-                  "status = 'completed' AND disbursed_at IS NOT NULL",
+                  f"{completed_disbursal()} AND disbursed_at IS NOT NULL",
                   [("amount", "amount"), ("amount2", "net_disbursed_amount")]),
 }
 
@@ -189,6 +190,76 @@ def headline_totals() -> dict | None:
     except psycopg2.Error as e:
         logger.warning("headline totals rollup read failed (%s) — serving live", e)
         return None
+
+
+# ── /overview/platform-summary: signups by platform + first/repeat fees ──────
+# Range [d0, d1] (IST days) = rollup days before TAIL_CUTOFF_DAY + live tail
+# from it (same split as headline_totals). Rollup rows written before the
+# 02-Dec-2026 spec change carry amount2 = NULL (no split yet): if any such day
+# falls in the range the function returns None and the caller runs the exact
+# live query, so numbers are never wrong while `rollup rebuild` is running.
+_AF_LIVE = ("p.payment_type = 'assessment_fee' AND p.status = 'completed' "
+            "AND NOT COALESCE(p.is_simulation, FALSE) AND p.completed_at IS NOT NULL")
+_PLATFORM_SUMMARY_SQL = f"""
+    WITH c AS (SELECT {TAIL_CUTOFF_DAY} AS d),
+    r AS (
+        SELECT metric, SUM(cnt)::bigint AS cnt, SUM(cnt_a)::bigint AS a, SUM(cnt_b)::bigint AS b,
+               SUM(amount) AS amt, SUM(amount2) AS amt2,
+               COUNT(*) FILTER (WHERE amount2 IS NULL) AS unsplit
+        FROM analytics.daily_metrics, c
+        WHERE metric IN ('signups', 'af_paid')
+          AND day >= %(d0)s::date AND day <= %(d1)s::date AND day < c.d
+        GROUP BY metric
+    ),
+    lo AS (SELECT (GREATEST(%(d0)s::date, (SELECT d FROM c))::timestamp AT TIME ZONE '{TZ}') AS ts),
+    hi AS (SELECT ((%(d1)s::date + 1)::timestamp AT TIME ZONE '{TZ}') AS ts),
+    su_t AS (
+        SELECT COUNT(*) AS cnt,
+               COUNT(*) FILTER (WHERE platform = 'web') AS a,
+               COUNT(*) FILTER (WHERE platform IN ('mobile', 'android', 'ios')) AS b
+        FROM core_users WHERE created_at >= (SELECT ts FROM lo) AND created_at < (SELECT ts FROM hi)
+    ),
+    fee_t AS (
+        SELECT COUNT(*) AS cnt, COALESCE(SUM(p.amount), 0) AS amt,
+               COUNT(*) FILTER (WHERE f.first) AS a,
+               COALESCE(SUM(p.amount) FILTER (WHERE f.first), 0) AS amt2
+        FROM billing_payments p
+        CROSS JOIN LATERAL (SELECT NOT EXISTS (
+            SELECT 1 FROM billing_payments e
+            WHERE e.user_id = p.user_id
+              AND e.payment_type = 'assessment_fee' AND e.status = 'completed'
+              AND NOT COALESCE(e.is_simulation, FALSE) AND e.completed_at IS NOT NULL
+              AND (e.completed_at < p.completed_at
+                   OR (e.completed_at = p.completed_at AND e.kyc_id < p.kyc_id))) AS first) f
+        WHERE {_AF_LIVE}
+          AND p.completed_at >= (SELECT ts FROM lo) AND p.completed_at < (SELECT ts FROM hi)
+    )
+    SELECT COALESCE((SELECT unsplit FROM r WHERE metric = 'signups'), 0)
+             + COALESCE((SELECT unsplit FROM r WHERE metric = 'af_paid'), 0) AS unsplit,
+           COALESCE((SELECT cnt FROM r WHERE metric = 'signups'), 0) + su_t.cnt AS su_all,
+           COALESCE((SELECT a   FROM r WHERE metric = 'signups'), 0) + su_t.a   AS su_web,
+           COALESCE((SELECT b   FROM r WHERE metric = 'signups'), 0) + su_t.b   AS su_app,
+           COALESCE((SELECT cnt  FROM r WHERE metric = 'af_paid'), 0) + fee_t.cnt  AS fee_all,
+           COALESCE((SELECT amt  FROM r WHERE metric = 'af_paid'), 0) + fee_t.amt  AS fee_amt,
+           COALESCE((SELECT a    FROM r WHERE metric = 'af_paid'), 0) + fee_t.a    AS fee_first,
+           COALESCE((SELECT amt2 FROM r WHERE metric = 'af_paid'), 0) + fee_t.amt2 AS fee_first_amt
+    FROM su_t, fee_t"""
+
+
+def platform_summary_totals(d0: str, d1: str) -> dict | None:
+    """Signups by platform and first/repeat fees for IST days [d0, d1] from
+    the daily rollup + live tail. None (caller serves the live query) when the
+    rollups are not fresh or any day in the range lacks the split."""
+    if not ready("core_users", "billing_payments"):
+        return None
+    try:
+        row = run_query(_PLATFORM_SUMMARY_SQL, {"d0": d0, "d1": d1})[0]
+    except psycopg2.Error as e:
+        logger.warning("platform summary rollup read failed (%s) — serving live", e)
+        return None
+    if row["unsplit"]:
+        return None
+    return row
 
 
 def _q(metric: str, sql: str, params: dict | None = None):
