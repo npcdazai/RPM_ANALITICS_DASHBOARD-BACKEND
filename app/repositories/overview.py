@@ -139,7 +139,10 @@ def fetch_today(full_cte: str, pf_ph: str, pf_uid: str, pf_lid: str) -> dict:
                    COALESCE(SUM(assessment_fee_amount) FILTER (WHERE processing_fee_paid_at < CURRENT_DATE), 0) AS yesterday_fees_amt
             FROM (SELECT p.user_id, p.kyc_id, p.amount AS assessment_fee_amount, p.completed_at AS processing_fee_paid_at, TRUE AS assessment_fee_confirmed, p.completed_at AS created_at FROM billing_payments p WHERE p.payment_type = 'assessment_fee' AND p.status = 'completed' AND NOT COALESCE(p.is_simulation, FALSE)) billing_assessment_fees
             WHERE assessment_fee_confirmed = true
-              AND processing_fee_paid_at >= CURRENT_DATE - INTERVAL '1 day' {pf_uid}
+              -- yesterday + today (IST). Written on the IST day so it is a range
+              -- scan of idx_payments_day; `completed_at >= CURRENT_DATE - 1` made
+              -- the planner walk idx_payments_kyc instead (3x the pages, 02-Dec-2026)
+              AND ((processing_fee_paid_at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN CURRENT_DATE - 1 AND CURRENT_DATE) {pf_uid}
         ),
         _dd AS (
             SELECT COUNT(*) FILTER (WHERE disbursed_at >= CURRENT_DATE) AS today_disb,
