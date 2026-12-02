@@ -27,6 +27,10 @@ DB_PORT = int(os.getenv("DB_PORT", "5432"))
 DB_USER = os.getenv("DB_USER")
 DB_PASSWORD = os.getenv("DB_PASSWORD")
 DB_NAME = os.getenv("DB_NAME")
+# Rollup worker only (02-Dec-2026): its own role (qm_rollup: read public, write
+# analytics, work_mem 64MB set on the role). Falls back to the app role.
+ROLLUP_DB_USER = os.getenv("ROLLUP_DB_USER") or DB_USER
+ROLLUP_DB_PASSWORD = os.getenv("ROLLUP_DB_PASSWORD") or DB_PASSWORD
 
 # Pool ceiling, PER UVICORN WORKER. The replica allows 100 connections and other
 # consumers already hold ~50, so every worker of this app must fit inside the

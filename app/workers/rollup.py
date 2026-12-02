@@ -53,7 +53,7 @@ from datetime import date, timedelta
 import psycopg2
 import psycopg2.extras
 
-from app.core.config import DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME
+from app.core.config import DB_HOST, DB_PORT, DB_NAME, ROLLUP_DB_PASSWORD, ROLLUP_DB_USER
 from app.services._sql.journeys import (
     FACT_EXTRA_COLS,
     journey_fact_ext_flags,
@@ -185,10 +185,11 @@ def specs_for(source: str) -> list[MetricSpec]:
 # ── Connection ──────────────────────────────────────────────────────────────
 
 def connect(statement_timeout_ms: int = STATEMENT_TIMEOUT_MS):
-    """A dedicated (non-pooled, read-write) connection using the app's DB
-    settings. Session timezone matches the API pool so IST day buckets agree."""
+    """A dedicated (non-pooled, read-write) connection as the worker's own
+    role (ROLLUP_DB_USER, default: the app role). Session timezone matches the
+    API pool so IST day buckets agree."""
     conn = psycopg2.connect(
-        host=DB_HOST, port=DB_PORT, user=DB_USER, password=DB_PASSWORD, dbname=DB_NAME,
+        host=DB_HOST, port=DB_PORT, user=ROLLUP_DB_USER, password=ROLLUP_DB_PASSWORD, dbname=DB_NAME,
         connect_timeout=30, application_name="qm-rollup-worker",
         options=f"-c timezone={_TZ} -c statement_timeout={int(statement_timeout_ms)}",
     )
@@ -577,7 +578,9 @@ def _facts_checksum(cur, table: str) -> str | None:
     return cur.fetchone()[0]
 
 
-def incremental_facts(conn) -> tuple[int, bool]:
+def incremental_facts(conn, loans: set | None = None) -> tuple[int, bool]:
+    """`loans` (optional) collects the loan_ids whose fact rows this pass may
+    have changed, for the incremental loan book."""
     with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
         wm = get_watermark(cur, FACTS_SOURCE)
         if not wm or wm["backfilled_at"] is None or wm["synced_upto"] is None:
@@ -592,6 +595,10 @@ def incremental_facts(conn) -> tuple[int, bool]:
         inserted = 0
         if any_affected:
             before = _facts_checksum(cur, "_aff_wf")
+            if loans is not None:   # loans these journeys pointed to before the rewrite
+                cur.execute("SELECT loan_id FROM analytics.journey_facts WHERE loan_id IS NOT NULL "
+                            "AND journey_id IN (SELECT workflow_id FROM _aff_wf)")
+                loans.update(r[0] for r in cur.fetchall())
             cur.execute("DELETE FROM analytics.journey_facts WHERE journey_id IN "
                         "(SELECT workflow_id FROM _aff_wf)")
             cur.execute(_facts_insert_sql(
@@ -605,6 +612,11 @@ def incremental_facts(conn) -> tuple[int, bool]:
             refresh_customer_flags(cur, "s.journey_id IN (SELECT workflow_id FROM _aff_wf)")
             refresh_campaign_family(cur, "f.journey_id IN (SELECT workflow_id FROM _aff_wf)")
             changed = before != _facts_checksum(cur, "_aff_wf")
+            if loans is not None:   # every loan of an affected customer (repeat flags)
+                cur.execute("SELECT DISTINCT f.loan_id FROM analytics.journey_facts f "
+                            "WHERE f.loan_id IS NOT NULL AND f.ckey IN (SELECT s.ckey FROM "
+                            "analytics.journey_facts s WHERE s.journey_id IN (SELECT workflow_id FROM _aff_wf))")
+                loans.update(r[0] for r in cur.fetchall())
         # New campaign touches can re-credit recent signups whose rows did not change.
         if refresh_campaign_family(cur, _recent_family_scope()
                                    + " AND f.campaign_family IS DISTINCT FROM COALESCE(("
@@ -613,6 +625,10 @@ def incremental_facts(conn) -> tuple[int, bool]:
                                    "AND f.signup_at < t.touch_at + interval '7 days' "
                                    "ORDER BY t.pri, t.touch_at DESC LIMIT 1), 'No WhatsApp campaign')"):
             changed = True
+            if loans is not None:   # re-credited recent signups: their loans too
+                cur.execute("SELECT f.loan_id FROM analytics.journey_facts f WHERE f.loan_id IS NOT NULL AND "
+                            + _recent_family_scope())
+                loans.update(r[0] for r in cur.fetchall())
         _mark_success(cur, FACTS_SOURCE, run_start, inserted)
     conn.commit()
     return inserted, changed
@@ -661,8 +677,9 @@ def backfill_facts(conn) -> int:
 
 # ── loan_book ───────────────────────────────────────────────────────────────
 
-def _loan_book_checksum(cur) -> str | None:
-    # Every column except refreshed_at, plus the payment ledger.
+def _loan_book_checksum(cur, scope: str = "TRUE") -> str | None:
+    # Every column except refreshed_at, plus the payment ledger (`scope`: a
+    # predicate on loan_id, for an incremental pass).
     cur.execute(
         "SELECT md5(coalesce((SELECT string_agg(md5(b::text), ',' ORDER BY b.loan_id) FROM "
         "(SELECT loan_id, journey_id, loan_number, lender, channel, utm_source, campaign_family, "
@@ -670,23 +687,64 @@ def _loan_book_checksum(cur) -> str | None:
         "processing_fee, repay_amount, signup_at, disbursed_at, due_at, closed_at, loan_status, "
         "collected, first_paid_at, last_paid_at, fully_paid_at, balance, charges_collected, "
         "paid_int, paid_prin, paid_pen, os_int, os_prin, os_pen, principal_os "
-        "FROM analytics.loan_book) b), '') || coalesce((SELECT string_agg(md5(p::text), ',' "
-        "ORDER BY p.loan_id, p.seq) FROM analytics.loan_payments p), ''))")
+        f"FROM analytics.loan_book WHERE {scope}) b), '') || coalesce((SELECT string_agg(md5(p::text), ',' "
+        f"ORDER BY p.loan_id, p.seq) FROM analytics.loan_payments p WHERE {scope}), ''))")
     return cur.fetchone()[0]
 
 
-def refresh_loan_book(conn, backfilled: bool = False) -> tuple[int, bool]:
-    """Full rebuild of analytics.loan_book + analytics.loan_payments in one
-    transaction (~18k loans in production, so a full pass is cheap and avoids
-    incremental drift; DPD / NPA are computed at query time). Reads the
-    journey facts, so it runs after the facts pass."""
+# Loans whose loan-book rows may have changed since `since` (02-Dec-2026):
+# their loan / disbursement / repayment / NACH rows moved (indexed _synced_at),
+# plus the loans the facts pass touched (passed in as %(loans)s).
+_AFFECTED_LOANS_SQL = """
+    CREATE TEMP TABLE _aff_loans (loan_id character(24) PRIMARY KEY) ON COMMIT DROP;
+    INSERT INTO _aff_loans
+    SELECT DISTINCT x.loan_id::character(24) FROM (
+        SELECT loan_id::text FROM lending_loans WHERE _synced_at > %(since)s
+        UNION SELECT loan_id::text FROM lending_loan_disbursements WHERE _synced_at > %(since)s
+        UNION SELECT loan_id::text FROM billing_payments
+              WHERE _synced_at > %(since)s AND payment_type = 'loan_repayment'
+        UNION SELECT loan_id::text FROM lending_mandates WHERE _synced_at > %(since)s
+        UNION SELECT unnest(%(loans)s::text[])
+    ) x (loan_id) WHERE x.loan_id IS NOT NULL;
+"""
+_IN_AFFECTED = "loan_id IN (SELECT loan_id FROM _aff_loans)"
+
+
+def refresh_loan_book(conn, backfilled: bool = False, *, full: bool = True,
+                      loans: set | None = None) -> tuple[int, bool]:
+    """Rebuild analytics.loan_book + analytics.loan_payments in one
+    transaction. DPD / NPA are computed at query time, so a row depends only on
+    its own loan. Reads the journey facts, so it runs after the facts pass.
+
+    full=True (backfill, nightly): every loan. full=False (each incremental
+    pass, 02-Dec-2026; it used to rebuild all ~15k loans every minute): only
+    the loans that changed since the watermark (_AFFECTED_LOANS_SQL), falling
+    back to a full rebuild until the loan book has been backfilled."""
+    not_test = not_test_predicate("p.user_id")
+    with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as dcur:
+        wm = get_watermark(dcur, LOAN_BOOK_SOURCE)
+    if not full and (not wm or wm["backfilled_at"] is None or wm["synced_upto"] is None):
+        full = True
     with conn.cursor() as cur:
         started = _db_now(cur)
-        before = _loan_book_checksum(cur)
-        cur.execute(LOAN_BOOK_REFRESH_SQL.format(not_test=not_test_predicate("p.user_id")))
+        if full:
+            before = _loan_book_checksum(cur)
+            cur.execute(LOAN_BOOK_REFRESH_SQL.format(not_test=not_test, lb_scope="", del_scope=""))
+            after = _loan_book_checksum(cur)
+        else:
+            since = wm["synced_upto"] - timedelta(seconds=OVERLAP_SECONDS)
+            cur.execute(_AFFECTED_LOANS_SQL, {"since": since, "loans": sorted(str(x).strip() for x in (loans or ()))})
+            cur.execute("SELECT count(*) FROM _aff_loans")
+            n_aff = cur.fetchone()[0]
+            before = after = None
+            if n_aff:
+                before = _loan_book_checksum(cur, _IN_AFFECTED)
+                cur.execute(LOAN_BOOK_REFRESH_SQL.format(
+                    not_test=not_test, lb_scope="AND f." + _IN_AFFECTED, del_scope="WHERE " + _IN_AFFECTED))
+                after = _loan_book_checksum(cur, _IN_AFFECTED)
+            logger.info("loan_book incremental: %d loans rebuilt", n_aff)
         cur.execute("SELECT count(*) FROM analytics.loan_book")
         n = cur.fetchone()[0]
-        after = _loan_book_checksum(cur)
         _mark_success(cur, LOAN_BOOK_SOURCE, started, n, backfilled=backfilled)
     conn.commit()
     return n, before != after
@@ -736,7 +794,8 @@ def run_incremental(conn) -> PassResult:
             _mark_failure(conn, source, e)
             res.failed.append(source)
     try:
-        n, changed = incremental_facts(conn)
+        facts_loans: set = set()
+        n, changed = incremental_facts(conn, loans=facts_loans)
         res.rows += n
         if changed:
             res.families.add(FACTS_FAMILY)
@@ -745,7 +804,7 @@ def run_incremental(conn) -> PassResult:
         res.failed.append(FACTS_SOURCE)
     if FACTS_SOURCE not in res.failed:
         try:
-            n, changed = refresh_loan_book(conn)
+            n, changed = refresh_loan_book(conn, full=False, loans=facts_loans)
             res.rows += n
             if changed:
                 res.families.add(LOAN_BOOK_FAMILY)
@@ -889,6 +948,12 @@ def nightly_due(conn) -> bool:
 def run_nightly(conn) -> dict:
     out = {"reconcile": run_reconcile(conn, NIGHTLY_RECONCILE_DAYS)}
     out["verify"] = run_verify(conn, fix=True)
+    # Passes rebuild only changed loans; the nightly full rebuild also catches
+    # what change detection cannot see (deleted journeys, test-user changes).
+    n, changed = refresh_loan_book(conn, full=True)
+    out["loan_book"] = {"loans": n, "changed": changed}
+    if changed:
+        _bump({LOAN_BOOK_FAMILY})
     return out
 
 

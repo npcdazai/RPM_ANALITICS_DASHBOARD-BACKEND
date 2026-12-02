@@ -23,7 +23,10 @@ Payments are ordered by paid_at (ties: mode, amount) — the portal's pandas sor
 leaves ties in arbitrary order.
 """
 
-# `{not_test}` is formatted in by the worker (test-user predicate on p.user_id).
+# Formatted in by the worker: `{not_test}` (test-user predicate on p.user_id)
+# and `{lb_scope}` / `{del_scope}`: empty for a full rebuild, or a filter on
+# the temp table _aff_loans for an incremental pass (02-Dec-2026). Every row
+# depends only on its own loan, so rebuilding a subset is exact.
 # Literal braces: none. No bound parameters.
 LOAN_BOOK_REFRESH_SQL = """
 CREATE TEMP TABLE _lb ON COMMIT DROP AS
@@ -34,11 +37,11 @@ SELECT DISTINCT ON (f.loan_id)
        f.processing_fee, COALESCE(f.repay_amount, f.principal_amount) AS repay_amount,
        f.signup_at, f.disbursed_at, f.due_at, f.closed_at, f.loan_status
 FROM analytics.journey_facts f
-WHERE f.disbursed AND f.due_at IS NOT NULL AND f.loan_id IS NOT NULL
+WHERE f.disbursed AND f.due_at IS NOT NULL AND f.loan_id IS NOT NULL {lb_scope}
 ORDER BY f.loan_id, f.signup_at DESC;
 
-DELETE FROM analytics.loan_payments;
-DELETE FROM analytics.loan_book;
+DELETE FROM analytics.loan_payments {del_scope};
+DELETE FROM analytics.loan_book {del_scope};
 
 INSERT INTO analytics.loan_payments
     (loan_id, seq, paid_at, amount, mode, method, cum, p_int, p_prin, p_pen)
