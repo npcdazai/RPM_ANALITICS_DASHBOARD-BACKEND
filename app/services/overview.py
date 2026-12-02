@@ -13,8 +13,16 @@ Preserves the `/today` quirks verbatim:
 # 01-Dec-2026 (validation F7): fees are counted from the completed assessment-fee PAYMENTS (billing_payments),
 # the same source as the Intel pages, instead of billing_assessment_fees.assessment_fee_confirmed (that flag lags:
 # Nov 87,775 flagged vs 87,906 paid). The subquery keeps the old column names so the queries below are unchanged.
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+
 from app.services._sql.platform import platform_cte, pf_users
 from app.repositories import overview as repo
+from app.repositories import rollups
+
+# IST has no daylight saving, so a fixed +05:30 offset is exact (and needs no
+# tzdata, which Windows Python lacks).
+_IST = timezone(timedelta(hours=5, minutes=30))
 
 
 def kpis(platform: str) -> dict:
@@ -193,7 +201,30 @@ def platform_summary(date_from, date_to) -> dict:
     fee_lo = f"'{date_from}'::date" if date_from and date_to else "CURRENT_DATE"
     fee_hi = f"'{date_to}'::date + INTERVAL '1 day'" if date_from and date_to else "CURRENT_DATE + INTERVAL '1 day'"
 
-    row = repo.fetch_platform_summary(d_su, d_rep, fee_lo, fee_hi)
+    # Fast path: signups by platform and first/repeat fees summed from the
+    # daily rollup (+ live tail), the rest from one light query.
+    # Measured on production for a month: 73 s live -> about 1 s.
+    today = datetime.now(_IST).date().isoformat()
+    tot = rollups.platform_summary_totals(date_from or today, date_to or today)
+    if tot is not None:
+        rest = repo.fetch_platform_rest(d_rep, fee_lo, fee_hi)
+        row = {
+            **rest,
+            "su_all": tot["su_all"], "su_web": tot["su_web"], "su_app": tot["su_app"],
+            "su_unknown": tot["su_all"] - tot["su_web"] - tot["su_app"],
+            "fee_all": tot["fee_all"],
+            "fee_first_all": tot["fee_first"], "fee_repeat_all": tot["fee_all"] - tot["fee_first"],
+            "fee_first_amt_all": tot["fee_first_amt"], "fee_repeat_amt_all": tot["fee_amt"] - tot["fee_first_amt"],
+        }
+    else:
+        # Live path (rollups not ready / not yet rebuilt): two independent
+        # statements in parallel (the request takes the slower one, not the
+        # sum): signups by platform (a core_users scan) and fees / disbursals /
+        # repayments (one sorted pass over the fee history).
+        with ThreadPoolExecutor(max_workers=2, thread_name_prefix="platform-q") as ex:
+            f_su = ex.submit(repo.fetch_signups_split, d_su)
+            f_rest = ex.submit(repo.fetch_platform_summary, d_su, d_rep, fee_lo, fee_hi, live_signups=False)
+            row = {**f_rest.result(), **f_su.result()}
 
     def _split(all_v, web_v, app_v, unknown_v):
         return {"all": all_v, "web": web_v, "app": app_v,
