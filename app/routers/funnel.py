@@ -57,7 +57,7 @@ def get_funnel_stages(
     if mode not in MODES:
         raise HTTPException(400, f"mode must be one of {', '.join(MODES)}")
     d_from, d_to = _parse_range(date_from, date_to)
-    key = f"funnel_stages_v3_{mode}_{d_from or 'all'}_{d_to or 'all'}"
+    key = f"funnel_stages_v4_{mode}_{d_from or 'all'}_{d_to or 'all'}"   # v4: + cohort_table (02-Dec-2026)
     return cached_endpoint(key,
                            lambda: svc.stages(d_from, d_to, mode),
                            heavy=True)
