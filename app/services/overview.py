@@ -85,8 +85,17 @@ def today(platform: str) -> dict:
                 COUNT(*) FILTER (WHERE paid_at::date = CURRENT_DATE)                    AS today_repayments_full,
                 0                                                                      AS today_repayments_partial,
                 MAX(paid_at) FILTER (WHERE paid_at::date = CURRENT_DATE)                AS today_latest_payment
-            FROM v_repayment_report
-            WHERE paid_at::date >= CURRENT_DATE - 1 {pf_lid}
+            -- 02-Dec-2026: the same rows as v_repayment_report (completed loan
+            -- repayments of an existing loan), read straight from billing_payments
+            -- with an indexable completed_at range. The view joined loan terms and
+            -- per-loan repayment totals and filtered on paid_at::date, which ruled
+            -- out the (payment_type, status, completed_at) index: 4.8 s cold.
+            FROM (SELECT p.loan_id, p.completed_at AS paid_at, p.amount AS paid_amount
+                  FROM billing_payments p
+                  WHERE p.payment_type = 'loan_repayment' AND p.status = 'completed'
+                    AND ((p.completed_at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN CURRENT_DATE - 1 AND CURRENT_DATE)   -- idx_payments_day
+                    AND EXISTS (SELECT 1 FROM lending_loans l WHERE l.loan_id = p.loan_id)) r
+            WHERE TRUE {pf_lid}
         )"""
     fee_cte = f"""_fees AS (
         SELECT
@@ -109,8 +118,13 @@ def today(platform: str) -> dict:
             FROM (SELECT p.user_id, p.kyc_id, p.amount AS assessment_fee_amount, p.completed_at AS processing_fee_paid_at, TRUE AS assessment_fee_confirmed, p.completed_at AS created_at FROM billing_payments p WHERE p.payment_type = 'assessment_fee' AND p.status = 'completed' AND NOT COALESCE(p.is_simulation, FALSE)) b
             WHERE b.assessment_fee_confirmed = true
               AND b.processing_fee_paid_at IS NOT NULL
-              AND b.processing_fee_paid_at >= (CURRENT_DATE - 1)   -- = ::date >= CURRENT_DATE - 1, indexable
+              -- yesterday + today (IST), on the IST day: range scan of idx_payments_day
+              AND ((b.processing_fee_paid_at AT TIME ZONE 'Asia/Kolkata')::date BETWEEN CURRENT_DATE - 1 AND CURRENT_DATE)
               {pf_uid}
+            -- OFFSET 0 keeps this subquery from being flattened into the outer
+            -- aggregate, which copied the per-row first/repeat check into each of
+            -- the 4 FILTER clauses that read it (4x the index probes, 02-Dec-2026).
+            OFFSET 0
         ) f
     )"""
     disb_cte = f"""_disb AS (

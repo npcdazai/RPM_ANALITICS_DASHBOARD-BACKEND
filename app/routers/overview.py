@@ -51,7 +51,10 @@ def get_hourly_fees(platform: str = Query("all")):
 @router.get("/today", dependencies=[Depends(check_permission("dash.overview"))])
 def get_today(platform: str = Query("all")):
     platform = _platform(platform)
-    return cached_endpoint(f"today_{platform}", lambda: svc.today(platform))
+    # heavy: stale-while-revalidate. The first request computes; afterwards the
+    # cached result is served at once while ONE background refresh runs when the
+    # data generation moves (it used to recompute in the request: 2-16 s).
+    return cached_endpoint(f"today_{platform}", lambda: svc.today(platform), heavy=True)
 
 
 @router.get("/range", dependencies=[Depends(check_permission("dash.overview"))])
