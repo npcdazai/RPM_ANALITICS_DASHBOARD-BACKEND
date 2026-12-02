@@ -12,6 +12,7 @@ operational rows on every refresh.
     python -m app.workers.rollup reconcile [--days 7]       # recompute recent days, purge deleted journeys
     python -m app.workers.rollup verify [--fix]             # compare monthly totals vs live, repair drift
     python -m app.workers.rollup nightly                    # reconcile + verify --fix (`run` does it daily)
+    python -m app.workers.rollup rebuild --metric M [...]   # recompute all days of metrics (after a spec change)
 
 Safety
   * Writes ONLY to the `analytics` schema. Never touches operational tables.
@@ -93,13 +94,36 @@ class MetricSpec:
     change_col: str = "_synced_at"
 
 
+# A paid assessment fee is the user's FIRST when no completed fee of the same
+# user is strictly earlier (or at the same time with a lower kyc_id) — the
+# exact rule of repositories/overview.repeat_fee_expr. Evaluated per row of
+# the day being rolled up (correlated on the outer `billing_payments` row),
+# so /overview/platform-summary can sum first/repeat fees over any range from
+# daily rows instead of re-deciding it for every fee per request.
+_AF_FIRST = """NOT EXISTS (
+        SELECT 1 FROM billing_payments e
+        WHERE e.user_id = billing_payments.user_id
+          AND e.payment_type = 'assessment_fee' AND e.status = 'completed'
+          AND NOT COALESCE(e.is_simulation, FALSE) AND e.completed_at IS NOT NULL
+          AND (e.completed_at < billing_payments.completed_at
+               OR (e.completed_at = billing_payments.completed_at AND e.kyc_id < billing_payments.kyc_id)))"""
+
 SPECS: tuple[MetricSpec, ...] = (
-    MetricSpec("signups", "core_users", "created_at", "signups"),
+    # cnt_a / cnt_b = signups on web / app (platform split for the overview);
+    # amount2 = 0 marks a day aggregated with that split (older rows: NULL).
+    MetricSpec("signups", "core_users", "created_at", "signups",
+               cnt_a="COUNT(*) FILTER (WHERE platform = 'web')",
+               cnt_b="COUNT(*) FILTER (WHERE platform IN ('mobile', 'android', 'ios'))",
+               amount2="0::numeric"),
     MetricSpec("kyc_profiles", "kyc_profiles", "created_at", "kyc"),
     # 01-Dec-2026 (validation F7): AF paid = completed assessment-fee payments (was the lagging confirmed flag)
+    # 02-Dec-2026: cnt_a = first fees, amount2 = their amount (never NULL, so
+    # NULL marks a day not yet aggregated with the split).
     MetricSpec("af_paid", "billing_payments", "completed_at", "fees",
                where="payment_type = 'assessment_fee' AND status = 'completed' AND NOT COALESCE(is_simulation, FALSE)",
-               amount="SUM(amount)", amount_n="COUNT(amount)"),
+               amount="SUM(amount)", amount_n="COUNT(amount)",
+               cnt_a=f"COUNT(*) FILTER (WHERE {_AF_FIRST})",
+               amount2=f"COALESCE(SUM(amount) FILTER (WHERE {_AF_FIRST}), 0)"),
     MetricSpec("af_confirmed_created", "billing_assessment_fees", "created_at", "funnel",
                where="assessment_fee_confirmed = true"),
     MetricSpec("loans_created", "lending_loans", "created_at", "funnel"),
@@ -751,6 +775,38 @@ def run_reconcile(conn, days: int) -> dict:
     return {"days": days, "families_changed": sorted(fams), "facts_purged": purged}
 
 
+def run_rebuild(conn, metrics: list[str]) -> dict:
+    """Recompute every day of the given metrics, one month per transaction.
+    Unlike `backfill` there is no up-front DELETE: each month's rows are
+    replaced atomically (recompute_days = DELETE + INSERT in one transaction),
+    so readers never see a gap. Use after changing a metric's spec."""
+    chosen = [s for s in SPECS if s.metric in metrics]
+    unknown = set(metrics) - {s.metric for s in chosen}
+    if unknown:
+        raise ValueError(f"unknown metric(s): {sorted(unknown)}")
+    out, fams = {}, set()
+    for spec in chosen:
+        with conn.cursor() as cur:
+            cur.execute(f"SELECT MIN({_day_expr(spec.date_col)}), MAX({_day_expr(spec.date_col)}) "
+                        f"FROM {spec.source} WHERE ({spec.where}) AND {spec.date_col} IS NOT NULL")
+            lo, hi = cur.fetchone()
+        conn.commit()
+        rows = 0
+        if lo is not None:
+            for m0 in _month_starts(lo, hi):
+                m1 = date(m0.year + (m0.month // 12), (m0.month % 12) + 1, 1)
+                with conn.cursor() as cur:
+                    n, changed = recompute_days(cur, spec, [m0 + timedelta(days=i) for i in range((m1 - m0).days)])
+                conn.commit()
+                rows += n
+                if changed:
+                    fams.add(spec.family)
+                logger.info("rebuild %s %s: %s rows", spec.metric, m0.strftime("%Y-%m"), n)
+        out[spec.metric] = {"from": str(lo), "to": str(hi), "rows": rows}
+    _bump(fams)
+    return out
+
+
 def run_verify(conn, fix: bool) -> dict:
     """Compare monthly COUNTs per metric between the source and the rollup.
     Full scans of the sources: schedule off-peak (e.g. nightly)."""
@@ -858,6 +914,8 @@ def main(argv: list[str] | None = None) -> int:
     v = sub.add_parser("verify")
     v.add_argument("--fix", action="store_true")
     sub.add_parser("nightly")   # reconcile --days N + verify --fix (run does this daily)
+    rb = sub.add_parser("rebuild")   # recompute all days of some metrics, atomically per month
+    rb.add_argument("--metric", action="append", required=True, choices=[s.metric for s in SPECS])
     args = p.parse_args(argv)
 
     conn = connect()
@@ -876,6 +934,8 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(_with_run(conn, "reconcile", lambda: run_reconcile(conn, args.days))))
         elif args.cmd == "verify":
             print(json.dumps(_with_run(conn, "verify", lambda: run_verify(conn, args.fix))))
+        elif args.cmd == "rebuild":
+            print(json.dumps(_with_run(conn, "rebuild", lambda: run_rebuild(conn, args.metric))))
         elif args.cmd == "nightly":
             print(json.dumps(_with_run(conn, "nightly", lambda: run_nightly(conn)), default=str))
         elif args.cmd == "run":
