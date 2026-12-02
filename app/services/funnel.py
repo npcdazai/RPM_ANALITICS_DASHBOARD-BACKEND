@@ -140,9 +140,11 @@ def _stages_cohort(date_from, date_to) -> dict:
         })
         prev = users
 
+    total = int(rows[0].get("cohort_users") or 0) if rows else 0
     return {
         "stages": stages_list,
         "summary": _build_summary(stages_list, use_journeys=True),
+        "cohort_table": signup_cohort_table({r["idx"]: r for r in rows}, total),
         "meta": {
             "date_from": date_from,
             "date_to": date_to,
@@ -150,10 +152,40 @@ def _stages_cohort(date_from, date_to) -> dict:
             "anchor_stage": "A.F. Paid",
             "mode": "cohort",
             "unit": "users",
-            "source": "v_total_application_report",
+            "source": "core_users (signed up in range) + latest journey",
             "cohort": "signup_day_ist",
         },
     }
+
+
+def signup_cohort_table(by_idx: dict, total: int) -> dict:
+    """Sign-up cohort funnel in the same layout as the A.F. paid cohort funnel
+    (02-Dec-2026): the users who signed up in the range, walked down the
+    journey. Base(stage) = previous stage's Passed Forward; Passed Forward =
+    users past this stage; Rejected = rejected at this stage; WIP = the rest of
+    the base sitting at this stage (in progress, or a journey we cannot place:
+    no journey row / unknown step). Disbursed: Completed = disbursed.
+    Every % is a share of the whole cohort, so the table never exceeds 100%
+    and never climbs back up; sum(WIP) + sum(Rejected) + Completed = cohort."""
+    out, base, n = [], total, len(STAGES)
+    for i, (_code, label) in enumerate(STAGES, start=1):
+        r = by_idx.get(i, {})
+        rej = min(int(r.get("rejected_here") or 0), base)
+        done = int(r.get("completed") or 0)
+        if i == n:
+            comp = min(done, base - rej)
+            out.append({"stage": label, "base": base, "passed": None,
+                        "wip": base - rej - comp, "rejected": rej, "completed": comp})
+            break
+        passed = max(min(done, base - rej), 0)
+        out.append({"stage": label, "base": base, "passed": passed,
+                    "wip": base - passed - rej, "rejected": rej, "completed": 0})
+        base = passed
+    for row in out:
+        for k in ("base", "passed", "wip", "rejected", "completed"):
+            row[f"{k}_pct"] = _pct(row[k], total) if row[k] is not None else None
+    disbursed = out[-1]["completed"] if out else 0
+    return {"total": total, "disbursed": disbursed, "disbursed_pct": _pct(disbursed, total), "rows": out}
 
 
 def _activity(date_from, date_to) -> dict:

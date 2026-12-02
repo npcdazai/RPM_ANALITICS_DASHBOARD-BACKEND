@@ -23,20 +23,30 @@ def _rollup_or_live(rows, sql: str):
 
 # ── /stages (cohort mode) ─────────────────────────────────────────────────────
 def fetch_stages_cohort(date_from, date_to, codes: list[str]) -> list[dict]:
-    """Cohort funnel from v_total_application_report + journey_workflows."""
+    """Cohort funnel: users who signed up in the range + their latest journey.
+
+    The cohort is the users whose sign-up (core_users.created_at) falls on an
+    IST day in the range. 02-Dec-2026: read straight from core_users with an
+    indexed created_at range. It used to be SELECT DISTINCT user_id FROM
+    v_total_application_report WHERE signup_day_ist BETWEEN ...: the same users
+    (the view is one row per core_users row, signup_day_ist = IST day of
+    created_at), but the view's window function (row_number for "Sr No") stops
+    the filter being pushed down, so every request built the whole view for
+    all ~715k users first (114-140 s even for one day). The session runs in
+    Asia/Kolkata, so 'YYYY-MM-DD'::date bounds are IST midnights."""
     if date_from and date_to:
-        v_where = ("WHERE v.signup_day_ist >= %(date_from)s::date "
-                   "AND v.signup_day_ist <= %(date_to)s::date")
+        u_where = ("WHERE u.created_at >= %(date_from)s::date "
+                   "AND u.created_at < %(date_to)s::date + 1")
         params = {"date_from": date_from, "date_to": date_to}
     else:
-        v_where = ""
+        u_where = ""
         params = {}
 
     return run_query(f"""
         WITH cohort AS (
-            SELECT DISTINCT v.user_id
-            FROM public.v_total_application_report v
-            {v_where}
+            SELECT u.user_id
+            FROM core_users u
+            {u_where}
         ),
         wf AS (
             SELECT c.user_id, w.current_step, w.overall_status,
@@ -81,6 +91,7 @@ def fetch_stages_cohort(date_from, date_to, codes: list[str]) -> list[dict]:
             LEFT JOIN fee ON fee.user_id = wf.user_id
         )
         SELECT g.i                                                        AS idx,
+               COUNT(*)                                                    AS cohort_users,
                COUNT(*) FILTER (WHERE u.done_n >= g.i)                     AS completed,
                COUNT(*) FILTER (WHERE u.done_n >= g.i AND NOT u.is_repeat) AS fresh,
                COUNT(*) FILTER (WHERE u.done_n >= g.i AND u.is_repeat)     AS repeat_n,
