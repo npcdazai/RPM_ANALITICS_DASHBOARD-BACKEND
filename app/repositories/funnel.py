@@ -122,13 +122,21 @@ def fetch_activity(date_from, date_to) -> list[dict]:
     # predates the fee / this loan. One hash join against the borrowers'
     # first-loan dates (~18k) instead of a loan lookup per fee / disbursal:
     # identical results, A.F. paid 90 days 0.65 s -> 0.22 s.
+    # Sign-ups (03-Dec-2026): the daily `signups` rollup (the same core_users
+    # count) + a live tail for yesterday/today; live COUNT when not ready.
+    # Identical results; 90 days 128 ms -> 3 ms.
+    signups_n = rollups.signups_count(date_from, date_to)
+    if signups_n is not None:
+        signups_sql = "SELECT 'signups' AS k, 'login_signup' AS code, %(signups_n)s::bigint AS n, 0 AS rep"
+        params = {**params, "signups_n": signups_n}
+    else:
+        signups_sql = (f"SELECT 'signups' AS k, 'login_signup' AS code, COUNT(*) AS n, 0 AS rep "
+                       f"FROM core_users u WHERE {_in('u.created_at')}")
     rows = run_query(f"""
         WITH _first_loan AS MATERIALIZED (
             SELECT borrower_id, MIN(created_at) AS first_at FROM lending_loans GROUP BY 1
         )
-        SELECT 'signups' AS k, 'login_signup' AS code, COUNT(*) AS n, 0 AS rep
-        FROM core_users u
-        WHERE {_in('u.created_at')}
+        {signups_sql}
 
         UNION ALL
         SELECT 'af_paid', 'assessment_fee_payment', COUNT(*),
