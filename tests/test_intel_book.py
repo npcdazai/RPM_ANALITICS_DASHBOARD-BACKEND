@@ -95,9 +95,12 @@ def test_gst_revenue_split(monkeypatch):
 def test_af_example():
     from app.services.intel_economics import af_example
     rows = af_example({"gst": {"rate_pct": 18.0, "lenders": [
-        {"lender": "R", "af_mode": "direct"}, {"lender": "F", "af_mode": "via_lender"}]}})
+        {"lender": "R", "af_mode": "direct"}, {"lender": "F", "af_mode": "via_lender"}]}}, 99.0)
     assert rows[1]["l0"] == 99.0 and rows[1]["l1"] == 83.9
     assert rows[3]["l0"] == 83.9 and rows[3]["kind"] == "total"
+    # 03-Dec-2026: the fee is a parameter, not a fixed ₹99 (e.g. the ₹1 promo)
+    one = af_example({"gst": {"rate_pct": 18.0, "lenders": [{"lender": "R", "af_mode": "direct"}]}}, 1.0)
+    assert one[0]["l0"] == 1.0 and one[3]["l0"] == 0.85
 
 
 def test_alloc_upload_rules(monkeypatch):

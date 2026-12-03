@@ -106,7 +106,33 @@ def gst_revenue(f: dict, rules: dict):
     return T, rows, taxable_int, float(g["rate_pct"])
 
 
-def af_example(rules: dict, af: float = 99.0) -> list[dict]:
+def af_prices(f: dict, rules: dict) -> list[tuple[float, int]]:
+    """[(fee, count)] of AF prices actually paid in the range (AF date, page
+    filters), most paid first (03-Dec-2026: the fee changes, e.g. ₹1 promo /
+    ₹99 / ₹199 repeat, so nothing here assumes a price). When no AF was paid in
+    the range: the most recent fee paid anywhere, so the example still shows.
+    Rare one-off prices (< 1% of fees paid) are left out."""
+    b = I.Binder(I.base_params(f))
+    rows = run_query(f"""
+        WITH {I.enriched_cte(f, rules, b)}
+        SELECT af_amount::float AS fee, COUNT(*) AS n FROM _e
+        WHERE af_paid AND af_amount IS NOT NULL AND {I.in_range('af_at')}
+        GROUP BY 1 ORDER BY 2 DESC, 1 DESC""", b.params)
+    if rows:
+        # main prices only: at least 1% of the fees paid (always the top one), at most 4
+        total = sum(int(r["n"]) for r in rows)
+        main = [r for i, r in enumerate(rows) if i == 0 or int(r["n"]) >= total / 100][:4]
+        return [(float(r["fee"]), int(r["n"])) for r in main]
+    last = run_query(f"""SELECT af_amount::float AS fee FROM {I.FACTS}
+                         WHERE af_paid AND af_amount IS NOT NULL ORDER BY af_at DESC NULLS LAST LIMIT 1""")
+    return [(float(last[0]["fee"]), 0)] if last else []
+
+
+def _fee(v: float) -> str:
+    return f"₹{v:,.0f}" if float(v).is_integer() else f"₹{v:,.2f}"
+
+
+def af_example(rules: dict, af: float) -> list[dict]:
     g = rules.get("gst") or R.DEFAULTS["gst"]
     k = 1 + float(g["rate_pct"]) / 100
     rows = [{"line": "Customer pays"}, {"line": "Gross amount belonging to QuickMoney"},
@@ -227,6 +253,8 @@ def page(f: dict) -> dict:
     rules = R.current()
     a = I.agg(f, rules, with_costs=True, whatsapp_cost=I.campaign_cost_total(f["d0"], f["d1"]))
     cash = _cash(f, rules)
+    prices = af_prices(f, rules)
+    price_txt = " / ".join(_fee(p_) for p_, _ in prices) or "the fee"
     G, glr, taxable_int, rate = gst_revenue(f, rules)
     ch, ch_rows, ch_tot = _charges(f, rules)
     ex = exp_repo.expenses(f["d0"], f["d1"])
@@ -258,7 +286,7 @@ def page(f: dict) -> dict:
         L("   = Net revenue — Charges", ch_tot["qm_rev"], "sub"),
         L("= TOTAL NET REVENUE (excl. GST)", (G["net_rev"] or 0) + ch_tot["qm_rev"], "total"),
         L("EXPENSES", None, "head"),
-        L("− Partner AF share (channel share % of AF the customer paid, e.g. 50% of ₹99 — also for Fintree)", -a["partner_share"]),
+        L(f"− Partner AF share (channel share % of AF the customer paid, e.g. 50% of {price_txt} — also for Fintree)", -a["partner_share"]),
         L("− WhatsApp campaign cost (SmartPing, actual)", -a["whatsapp_cost"]),
         L("− Other direct cost (per-unit rules)", -other_cost),
         L(f"− Manual expenses entered on this page ({len(ex)} entries)", -ex_tot),
@@ -282,7 +310,7 @@ def page(f: dict) -> dict:
             f"collected {inr(ch_tot['collected'])} · lender share {inr(ch_tot['lender'])} · GST {inr(ch_tot['qm_gst'])}"),
         kpi("Total net revenue", G["net_rev"] + ch_tot["qm_rev"], "inr", f"gross incl. GST {inr(G['gross'])}", group="Result"),
         kpi("Partner AF share", a["partner_share"], "inr",
-            f"{a['eligible_af']:,} eligible AF × channel share % of AF the customer paid (₹99)"),
+            f"{a['eligible_af']:,} eligible AF × channel share % of AF the customer paid ({price_txt})"),
         kpi("Direct contribution (net of GST)", contribution + delta, "inr", "net revenue − partner share − costs"),
         kpi("WhatsApp cost", a["whatsapp_cost"], "inr", "SmartPing cost of campaigns sent"),
         kpi("Manual expenses", ex_tot, "inr", f"{len(ex)} entries in period"),
@@ -298,12 +326,17 @@ def page(f: dict) -> dict:
                       "EXEMPT — only valid if the tax review confirmed it. ")
                    + "Shares and classification are editable on Commercial rules. Input tax credit is not netted. "
                      "Principal, borrower repayments and customer GST held by lenders are not QuickMoney income."),
-        table("AF GST calculation — per ₹99 assessment fee", [col("line", "Particulars", "text")] +
-              [col(f"l{i}", t["lender"].split(" ")[0].title(), "inr2") for i, t in enumerate(g_lenders)],
-              af_example(rules), bridge=True,
-              note="Ruloans: customer pays into QuickMoney's account, so the full ₹99 is QuickMoney's GST-inclusive amount. "
-                   "Fintree: Fintree collects ₹99 and remits the ex-GST part (₹99 ÷ 1.18 = ₹83.90); QuickMoney's invoice "
-                   "for ₹83.90 is itself GST-inclusive. Revenue = amount ÷ 1.18; GST = amount − revenue."),
+        *[table(f"AF GST calculation — per {_fee(fee)} assessment fee"
+                + (f" ({n:,} paid in this period)" if n else " (latest fee paid; none in this period)"),
+                [col("line", "Particulars", "text")] +
+                [col(f"l{i}", t["lender"].split(" ")[0].title(), "inr2") for i, t in enumerate(g_lenders)],
+                af_example(rules, fee), bridge=True,
+                note=(f"Ruloans: customer pays into QuickMoney's account, so the full {_fee(fee)} is QuickMoney's "
+                      f"GST-inclusive amount. Fintree: Fintree collects {_fee(fee)} and remits the ex-GST part "
+                      f"({_fee(fee)} ÷ {1 + rate / 100:g} = {_fee(round(fee / (1 + rate / 100), 2))}); QuickMoney's "
+                      f"invoice for that is itself GST-inclusive. Revenue = amount ÷ {1 + rate / 100:g}; "
+                      f"GST = amount − revenue. One table per fee price paid in this period."))
+          for fee, n in prices],
         table("Charges collected from customers",
               [col("name", "Lender", "text"), col("loans", "Loans"), col("collected", "Charges collected ₹", "inr"),
                col("lender_share_pct", "Lender share %", "pct"), col("lender", "Lender's share ₹", "inr"),
