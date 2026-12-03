@@ -10,8 +10,13 @@ from app.core.database import run_query
 from app.services import _intel_rules as R
 from app.services._sql import intel as I
 
+# The "signups" count on the intel pages is journeys started in the range (one
+# user can start several, and existing users start new ones), not new users like
+# the Overview's Sign Ups card, so it is labelled that way (03-Dec-2026).
+JOURNEYS_LABEL = "Journeys started"
+
 # metrics.py:258-262
-FIN_COLS = [I.col("signups", "Signups"), I.col("af_paid", "AF paid"), I.col("signup_to_af", "Signup→AF", "pct"),
+FIN_COLS = [I.col("signups", JOURNEYS_LABEL), I.col("af_paid", "AF paid"), I.col("signup_to_af", "Signup→AF", "pct"),
             I.col("af_amount", "AF ₹", "inr"), I.col("partner_share", "Partner AF share ₹", "inr"),
             I.col("af_retained", "AF retained ₹", "inr"), I.col("submitted", "Sent to lender"),
             I.col("disbursed", "Disbursed"), I.col("af_to_disb", "AF→disb.", "pct"),
@@ -57,11 +62,7 @@ def _lender_outcomes(f: dict, names: list[str]) -> list[dict]:
     return out
 
 
-# The "signups" count here is journeys started in the range (one user can
-# start several), not unique users like the Overview's Sign Ups card: labelled
-# so on this page (03-Dec-2026). FIN_COLS itself is shared and unchanged.
-JOURNEYS_LABEL = "Journeys started"
-LEDGER_COLS = [I.col("signups", JOURNEYS_LABEL) if c["key"] == "signups" else c for c in FIN_COLS]
+LEDGER_COLS = FIN_COLS
 
 # AF paid split by the fee price actually paid (03-Dec-2026): ₹1 promo, ₹99,
 # ₹199, anything else. Same rows as "AF paid" (same filters, basis and AF

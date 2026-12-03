@@ -308,7 +308,7 @@ def page(f: dict) -> dict:
 
     # ── day-wise targets (wrapper, metrics.py:1575-1616)
     daily_cols = [col("date", "Day", "text"), col("status", "Status", "status"),
-                  col("signups", "Signups"), col("t_signups", "Target"), col("signups_ach", "Ach %", "pct"),
+                  col("signups", "Journeys started"), col("t_signups", "Target"), col("signups_ach", "Ach %", "pct"),
                   col("af", "AF paid"), col("t_af", "Target"), col("af_ach", "Ach %", "pct"),
                   col("disb", "Disbursed"), col("t_disb", "Target"), col("disb_ach", "Ach %", "pct"),
                   col("amt", "Disb ₹", "inr"), col("t_amt", "Target ₹", "inr"), col("amt_ach", "Ach %", "pct"),
