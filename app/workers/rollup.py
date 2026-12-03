@@ -93,6 +93,9 @@ class MetricSpec:
     amount2: str = "NULL::numeric"
     amount_n: str = "0"
     change_col: str = "_synced_at"
+    # Extra predicate for change detection only (affected_days). Lets a spec
+    # detect changes through a partial index (e.g. status = 'completed').
+    change_where: str = "TRUE"
 
 
 # A paid assessment fee is the user's FIRST when no completed fee of the same
@@ -108,6 +111,13 @@ _AF_FIRST = """NOT EXISTS (
           AND NOT COALESCE(e.is_simulation, FALSE) AND e.completed_at IS NOT NULL
           AND (e.completed_at < billing_payments.completed_at
                OR (e.completed_at = billing_payments.completed_at AND e.kyc_id < billing_payments.kyc_id)))"""
+
+# A completed step counts as "repeat" when its journey's user had a loan
+# created before the journey started (= /funnel activity mode, 03-Dec-2026).
+_STEP_REPEAT = """EXISTS (
+        SELECT 1 FROM journey_workflows w JOIN lending_loans l ON l.borrower_id = w.user_id
+        WHERE w.workflow_id = journey_workflow_steps.workflow_id
+          AND l.created_at < w.workflow_started_at)"""
 
 SPECS: tuple[MetricSpec, ...] = (
     # cnt_a / cnt_b = signups on web / app (platform split for the overview);
@@ -152,6 +162,16 @@ SPECS: tuple[MetricSpec, ...] = (
     # Every bureau pull, scored or not: the exact whole-table total behind
     # /credit's bureau count (rollups.headline_totals()["bureau"]).
     MetricSpec("credit_all", "kyc_credit_scores", "fetched_at", "credit"),
+    # 03-Dec-2026: completed journey steps per IST day and step (dim1), cnt_a =
+    # repeat, for the /funnel activity mode. Changes are detected on
+    # completed_at through idx_steps_completed_at (migration 008, partial on
+    # status = 'completed'); the table has no _synced_at index. A step that
+    # stops being completed, or a completed_at moved outside the recent days,
+    # is repaired by the nightly reconcile + verify --fix.
+    MetricSpec("steps_completed", "journey_workflow_steps", "completed_at", "funnel",
+               where="status = 'completed'", dim1="COALESCE(step_code, '')",
+               cnt_a=f"COUNT(*) FILTER (WHERE {_STEP_REPEAT})",
+               change_col="completed_at", change_where="status = 'completed'"),
     MetricSpec("utm_source", "journey_workflow_utm", "utm_timestamp", "utm",
                dim1="COALESCE(NULLIF(TRIM(utm_source), ''), 'Direct')",
                change_col="updated_at"),
@@ -344,11 +364,11 @@ def recompute_days(cur, spec: MetricSpec, days: list[date]) -> tuple[int, bool]:
 
 def affected_days(cur, source: str, since) -> list[date]:
     days: set[date] = set()
-    cols = {(s.date_col, s.change_col) for s in specs_for(source)}
-    for date_col, change_col in cols:
+    cols = {(s.date_col, s.change_col, s.change_where) for s in specs_for(source)}
+    for date_col, change_col, change_where in cols:
         cur.execute(
             f"SELECT DISTINCT {_day_expr(date_col)} FROM {source} "
-            f"WHERE {change_col} > %s AND {date_col} IS NOT NULL",
+            f"WHERE ({change_where}) AND {change_col} > %s AND {date_col} IS NOT NULL",
             (since,),
         )
         days.update(r[0] for r in cur.fetchall())

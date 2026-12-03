@@ -120,6 +120,7 @@ METRIC_SOURCE = {
     "credit": "kyc_credit_scores",
     "credit_all": "kyc_credit_scores",
     "utm_source": "journey_workflow_utm",
+    "steps_completed": "journey_workflow_steps",
 }
 
 
@@ -260,6 +261,46 @@ def platform_summary_totals(d0: str, d1: str) -> dict | None:
     if row["unsplit"]:
         return None
     return row
+
+
+# ── /funnel activity: completed steps (03-Dec-2026) ─────────────────────────
+# Rollup days before TAIL_CUTOFF_DAY + the live query from the cutoff (same
+# split as headline_totals). Rows: k='step', code (NULL for a step with no
+# step_code, stored as '' in dim1), n, rep: the shape of the live step part.
+def activity_steps(date_from: str | None, date_to: str | None):
+    if not ready(METRIC_SOURCE["steps_completed"]):
+        return None
+    from app.repositories.funnel import STEPS_SELECT, steps_ctes   # avoid an import cycle
+    cut_ts = f"(({TAIL_CUTOFF_DAY})::timestamp AT TIME ZONE '{TZ}')"
+    if date_from and date_to:
+        roll_rng = "AND day >= %(date_from)s::date AND day <= %(date_to)s::date"
+        def tail_rng(col):
+            return (f"{col} >= GREATEST({cut_ts}, %(date_from)s::date::timestamptz) "
+                    f"AND {col} < %(date_to)s::date + INTERVAL '1 day'")
+        params = {"date_from": date_from, "date_to": date_to}
+    else:
+        roll_rng = ""
+        def tail_rng(col):
+            return f"{col} >= {cut_ts}"
+        params = {}
+    sql = f"""
+        WITH _roll AS (
+            SELECT NULLIF(dim1, '') AS code, SUM(cnt)::bigint AS n, SUM(cnt_a)::bigint AS rep
+            FROM analytics.daily_metrics
+            WHERE metric = 'steps_completed' AND day < {TAIL_CUTOFF_DAY} {roll_rng}
+            GROUP BY 1
+        ),
+        {steps_ctes(tail_rng)},
+        _tail AS ({STEPS_SELECT}
+        )
+        SELECT 'step' AS k, code, SUM(n)::bigint AS n, SUM(rep)::bigint AS rep
+        FROM (SELECT * FROM _roll UNION ALL SELECT * FROM _tail) x
+        GROUP BY code"""
+    try:
+        return run_query(sql, params)
+    except psycopg2.Error as e:
+        logger.warning("steps_completed rollup read failed (%s) - serving live", e)
+        return None
 
 
 def _q(metric: str, sql: str, params: dict | None = None):

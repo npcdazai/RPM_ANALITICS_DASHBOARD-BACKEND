@@ -26,6 +26,7 @@ CREATE TABLE journey_workflows (
     updated_at        timestamptz,
     lender_name       text,
     loan_id           character(24),
+    workflow_started_at timestamptz,   -- production column; funnel activity "repeat" (03-Dec-2026)
     _synced_at        timestamptz NOT NULL DEFAULT now()
 );
 
