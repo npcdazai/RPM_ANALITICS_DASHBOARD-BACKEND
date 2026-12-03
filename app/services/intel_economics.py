@@ -110,7 +110,8 @@ def af_prices(f: dict, rules: dict) -> list[tuple[float, int]]:
     """[(fee, count)] of AF prices actually paid in the range (AF date, page
     filters), most paid first (03-Dec-2026: the fee changes, e.g. ₹1 promo /
     ₹99 / ₹199 repeat, so nothing here assumes a price). When no AF was paid in
-    the range: the most recent fee paid anywhere, so the example still shows."""
+    the range: the most recent fee paid anywhere, so the example still shows.
+    Rare one-off prices (< 1% of fees paid) are left out."""
     b = I.Binder(I.base_params(f))
     rows = run_query(f"""
         WITH {I.enriched_cte(f, rules, b)}
@@ -118,7 +119,10 @@ def af_prices(f: dict, rules: dict) -> list[tuple[float, int]]:
         WHERE af_paid AND af_amount IS NOT NULL AND {I.in_range('af_at')}
         GROUP BY 1 ORDER BY 2 DESC, 1 DESC""", b.params)
     if rows:
-        return [(float(r["fee"]), int(r["n"])) for r in rows]
+        # main prices only: at least 1% of the fees paid (always the top one), at most 4
+        total = sum(int(r["n"]) for r in rows)
+        main = [r for i, r in enumerate(rows) if i == 0 or int(r["n"]) >= total / 100][:4]
+        return [(float(r["fee"]), int(r["n"])) for r in main]
     last = run_query(f"""SELECT af_amount::float AS fee FROM {I.FACTS}
                          WHERE af_paid AND af_amount IS NOT NULL ORDER BY af_at DESC NULLS LAST LIMIT 1""")
     return [(float(last[0]["fee"]), 0)] if last else []
