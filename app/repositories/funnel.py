@@ -118,28 +118,7 @@ def fetch_activity(date_from, date_to) -> list[dict]:
         def _in(col):
             return f"{col} IS NOT NULL"
 
-    # Step completions (03-Dec-2026): "repeat" = the user had a loan created
-    # before the journey started, i.e. their FIRST loan predates it. Only
-    # borrowers can be repeat, so the repeat journeys are found once from the
-    # borrowers' first-loan dates (_rep), and steps join that small set. The
-    # old per-step EXISTS + journey lookup ran once per completed step (638k
-    # for 30 days): identical results, 30 days 3.4 s -> 0.8 s, 90 days 6.4 s ->
-    # 1.9 s. _st reads idx_steps_completed_at (migration 008).
-    return run_query(f"""
-        WITH _st AS MATERIALIZED (
-            SELECT s.workflow_id, s.step_code
-            FROM journey_workflow_steps s
-            WHERE s.status = 'completed' AND {_in('s.completed_at')}
-        ),
-        _first_loan AS MATERIALIZED (
-            SELECT borrower_id, MIN(created_at) AS first_at FROM lending_loans GROUP BY 1
-        ),
-        _rep AS MATERIALIZED (
-            SELECT w.workflow_id
-            FROM journey_workflows w
-            JOIN _first_loan fl ON fl.borrower_id = w.user_id
-            WHERE fl.first_at < w.workflow_started_at
-        )
+    rows = run_query(f"""
         SELECT 'signups' AS k, 'login_signup' AS code, COUNT(*) AS n, 0 AS rep
         FROM core_users u
         WHERE {_in('u.created_at')}
@@ -153,12 +132,6 @@ def fetch_activity(date_from, date_to) -> list[dict]:
         FROM billing_assessment_fees b
         WHERE b.assessment_fee_confirmed = true
           AND {_in('b.processing_fee_paid_at')}
-
-        UNION ALL
-        SELECT 'step', st.step_code, COUNT(*), COUNT(r.workflow_id)
-        FROM _st st
-        LEFT JOIN _rep r ON r.workflow_id = st.workflow_id
-        GROUP BY st.step_code
 
         UNION ALL
         SELECT 'disbursed', 'disbursement', COUNT(*),
@@ -179,6 +152,61 @@ def fetch_activity(date_from, date_to) -> list[dict]:
           AND {_in("COALESCE(w.last_activity_at, w.updated_at)")}
         GROUP BY w.current_step
     """, params)
+    # Step completions: daily rollup + live tail when ready (03-Dec-2026),
+    # else live. Order kept: card-backed stages, steps, disbursed, rejected
+    # (the service lets the card rows win over step rows with the same code).
+    steps = rollups.activity_steps(date_from, date_to)
+    if steps is None:
+        steps = run_query(steps_live_sql(_in), params)
+    head = [r for r in rows if r["k"] in ("signups", "af_paid")]
+    tail = [r for r in rows if r["k"] not in ("signups", "af_paid")]
+    return head + list(steps) + tail
+
+
+def steps_ctes(in_range) -> str:
+    """CTEs (no WITH) for completed steps per step_code in a range, with the
+    repeat split; the final rows are STEPS_SELECT.
+
+    "Repeat" = the journey's user had a loan created before the journey
+    started, i.e. their FIRST loan predates it. Only borrowers can be repeat,
+    so the repeat journeys are found once from the borrowers' first-loan dates
+    (_rep). Totals are counted straight off idx_steps_completed_at (_st_tot);
+    repeat counts read only the steps of the repeat journeys (_st_rep).
+    `in_range(col)` returns the date predicate for a column."""
+    return f"""
+        _first_loan AS MATERIALIZED (
+            SELECT borrower_id, MIN(created_at) AS first_at FROM lending_loans GROUP BY 1
+        ),
+        _rep AS MATERIALIZED (
+            SELECT w.workflow_id
+            FROM journey_workflows w
+            JOIN _first_loan fl ON fl.borrower_id = w.user_id
+            WHERE fl.first_at < w.workflow_started_at
+        ),
+        _st_tot AS (
+            SELECT s.step_code, COUNT(*) AS n
+            FROM journey_workflow_steps s
+            WHERE s.status = 'completed' AND {in_range('s.completed_at')}
+            GROUP BY s.step_code
+        ),
+        _st_rep AS (
+            SELECT s.step_code, COUNT(*) AS n
+            FROM _rep r
+            JOIN journey_workflow_steps s ON s.workflow_id = r.workflow_id
+            WHERE s.status = 'completed' AND {in_range('s.completed_at')}
+            GROUP BY s.step_code
+        )"""
+
+
+STEPS_SELECT = """
+        SELECT t.step_code AS code, t.n, COALESCE(rp.n, 0) AS rep
+        FROM _st_tot t
+        LEFT JOIN _st_rep rp ON rp.step_code IS NOT DISTINCT FROM t.step_code"""
+
+
+def steps_live_sql(in_range) -> str:
+    """The live step part of the activity funnel (k='step' rows)."""
+    return f"WITH {steps_ctes(in_range)}\n        SELECT 'step' AS k, x.* FROM ({STEPS_SELECT}) x"
 
 
 # ── /standing ────────────────────────────────────────────────────────────────
