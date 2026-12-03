@@ -26,7 +26,7 @@ from app.services._sql.loan_book import loan_book_cte
 IST = timezone(timedelta(hours=5, minutes=30), "IST")   # no DST; no tzdata needed
 
 # ops.py:60-61
-TARGET_METRICS = [("signups", "Signups"), ("af", "AF paid"), ("disb_count", "Disbursals"),
+TARGET_METRICS = [("signups", "Journeys started"), ("af", "AF paid"), ("disb_count", "Disbursals"),
                   ("disb_amount", "Disbursal ₹"), ("coll_amount", "Collection ₹")]
 
 

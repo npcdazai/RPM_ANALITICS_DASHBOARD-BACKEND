@@ -481,7 +481,7 @@ def campaign_cost_by_family(d0: str, d1: str) -> dict[str, float]:
     return out
 
 
-LENDER_METRICS = [("signups", "Signups", "int"), ("af_paid", "AF paid", "int"), ("af_amount", "AF ₹", "inr"),
+LENDER_METRICS = [("signups", "Journeys started", "int"), ("af_paid", "AF paid", "int"), ("af_amount", "AF ₹", "inr"),
                   ("disbursed", "Loans disbursed", "int"), ("principal", "Disbursed amount ₹", "inr"),
                   ("avg_ticket", "ATS ₹", "inr"), ("ats_new", "ATS fresh ₹", "inr"),
                   ("ats_repeat", "ATS repeat ₹", "inr"),

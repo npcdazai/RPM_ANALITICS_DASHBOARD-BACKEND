@@ -100,7 +100,7 @@ def page(f: dict) -> dict:
             I.kpi("AF → disbursed: fresh | repeat",
                   f"{(a['af_to_disb_period_new'] or 0):.1f}% | {(a['af_to_disb_period_repeat'] or 0):.1f}%", "text",
                   "fresh users | repeat users"),
-            I.kpi("Signups", a["signups"], note=f"{a['leads_per_day']:,.0f} a day", group="Volume & conversion"),
+            I.kpi("Journeys started", a["signups"], note=f"{a['leads_per_day']:,.0f} a day", group="Volume & conversion"),
             I.kpi("Signup → AF", a["signup_to_af"], "pct", "signup cohort"),
             I.kpi("AF → disbursal", a["af_to_disb"], "pct",
                   f"signup cohort · fresh {(a['af_to_disb_new'] or 0):.1f}% | repeat {(a['af_to_disb_repeat'] or 0):.1f}%"),
@@ -112,7 +112,7 @@ def page(f: dict) -> dict:
         ],
         "sections": [
             I.chart("lines", "Daily activity (event dates)", "date",
-                    [["signups", "Signups"], ["af_paid", "AF paid"], ["disbursed", "Disbursed"]], daily),
+                    [["signups", "Journeys started"], ["af_paid", "AF paid"], ["disbursed", "Disbursed"]], daily),
             I.lender_split(f, rules),
             I.table("Needs attention (all history, as of now)",
                     [I.col("item", "Item", "text"), I.col("count", "Count"), I.col("note", "Why it matters", "text")], [

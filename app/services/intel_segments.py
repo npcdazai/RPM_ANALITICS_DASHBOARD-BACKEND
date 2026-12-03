@@ -93,7 +93,7 @@ def page(f: dict) -> dict:
         ],
         "sections": [I.table(
             f"By {DIMS[dim].lower()}",
-            [I.col("seg", DIMS[dim], "text"), I.col("signups", "Signups"), I.col("af_paid", "AF paid"),
+            [I.col("seg", DIMS[dim], "text"), I.col("signups", "Journeys started"), I.col("af_paid", "AF paid"),
              I.col("af_rate", "Signup→AF", "pct"), I.col("rejected", "Lender rejected"),
              I.col("disbursed", "Disbursed"), I.col("disb_rate", "Signup→disb.", "pct"),
              I.col("af_disb", "AF→disb.", "pct"), I.col("ticket", "ATS ₹", "inr"),

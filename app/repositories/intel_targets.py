@@ -12,7 +12,7 @@ from psycopg2.extras import execute_values
 
 from app.core.database import run_query, run_write, run_write_tx
 
-TARGET_METRICS = [("signups", "Signups"), ("af", "AF paid"), ("disb_count", "Disbursals"),
+TARGET_METRICS = [("signups", "Journeys started"), ("af", "AF paid"), ("disb_count", "Disbursals"),
                   ("disb_amount", "Disbursal ₹"), ("coll_amount", "Collection ₹")]
 
 

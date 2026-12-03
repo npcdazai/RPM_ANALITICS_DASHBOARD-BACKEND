@@ -385,7 +385,7 @@ def page(f: dict) -> dict:
         I.table("Funnel by lender — " + " | ".join(lnames),
                 [I.col("stage", "Stage", "text")] +
                 [x for L in lnames for x in (I.col(L, L), I.col(L + "_af", f"{L} % of AF paid", "pct"))], lrows,
-                note="Lender = the lender the journey was routed to. Signups without a lender yet are only in Overall, so the lender "
+                note="Lender = the lender the journey was routed to. Journeys without a lender yet are only in Overall, so the lender "
                      "columns start lower at Signup; read lender columns from AF paid down."),
         I.table("Turnaround of successful journeys — Fresh | Repeat | Overall",
                 [I.col("step", "Step", "text"), I.col("seg", "Customers", "text"), I.col("n", "Journeys"),

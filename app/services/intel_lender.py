@@ -76,7 +76,7 @@ def page(f: dict) -> dict:
         GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 10""", b.params)
 
     short = (L or "").split(" ")[0]
-    rc = [I.col("name", dim_label, "text"), I.col("signups", "Signups"), I.col("af", "AF paid"),
+    rc = [I.col("name", dim_label, "text"), I.col("signups", "Journeys started"), I.col("af", "AF paid"),
           I.col("af_pct", "AF / signups", "pct"), I.col("submitted", "Sent to lender"),
           I.col("disbursed", "Disbursed"), I.col("disb_pct", "Disbursed / signups", "pct"),
           I.col("af_disb", "AF→disbursed", "pct"), I.col("amount", "Disbursed ₹", "inr"),
