@@ -57,6 +57,17 @@ def _lender_outcomes(f: dict, names: list[str]) -> list[dict]:
     return out
 
 
+# The "signups" count here is journeys started in the range (one user can
+# start several), not unique users like the Overview's Sign Ups card: labelled
+# so on this page (03-Dec-2026). FIN_COLS itself is shared and unchanged.
+JOURNEYS_LABEL = "Journeys started"
+LEDGER_COLS = [I.col("signups", JOURNEYS_LABEL) if c["key"] == "signups" else c for c in FIN_COLS]
+LEDGER_NOTE = ("Conversion % always uses the signup cohort. Click a row to filter the whole dashboard to it. "
+               "Journeys started counts journeys, not unique users (one user can start several). AF ₹ includes "
+               "₹1 promo fees. Disbursed is the signup cohort to date: journeys started in this range that have "
+               "been disbursed so far, so it keeps rising as recent journeys progress.")
+
+
 def page(f: dict) -> dict:
     rules = R.current()
     dim, dim_label = I.dim_col(f), f.get("dim_label", "Channel")
@@ -69,12 +80,12 @@ def page(f: dict) -> dict:
                 row["wa_cost"] = float(cf.get(row["name"], 0))
                 row["net"] = row["af_amount"] + row["qm_commission"] - row["partner_share"] - row["wa_cost"]
     tot = I.agg(f, rules, with_costs=True, whatsapp_cost=cost_total)
-    cols = [I.col("name", dim_label, "text")] + FIN_COLS
+    cols = [I.col("name", dim_label, "text")] + LEDGER_COLS
     if dim == "campaign_family":
         cols += [I.col("wa_cost", "WhatsApp cost ₹", "inr"), I.col("net", "Net ₹", "inr")]
     lend = _lender_outcomes(f, [row["name"] for row in rows[:40]])
     return {
-        "kpis": [I.kpi(f"{dim_label}s active", len(rows)), I.kpi("Signups", tot["signups"]),
+        "kpis": [I.kpi(f"{dim_label}s active", len(rows)), I.kpi(JOURNEYS_LABEL, tot["signups"]),
                  I.kpi("AF paid", tot["af_paid"]),
                  I.kpi("Disbursed", tot["disbursed"], note=f"ATS {I.inr(tot['avg_ticket'])}" if tot["disbursed"] else ""),
                  I.kpi("Signup→AF", tot["signup_to_af"], "pct"),
@@ -84,7 +95,7 @@ def page(f: dict) -> dict:
         "sections": [
             I.lender_split(f, rules),
             I.table(f"{dim_label} ledger", cols, rows, total=I.clean([{"name": "Total", **tot}])[0], link="channel",
-                    note="Conversion % always uses the signup cohort. Click a row to filter the whole dashboard to it."),
+                    note=LEDGER_NOTE),
             I.table("Lender outcomes by source (signup cohort)",
                     [I.col("name", dim_label, "text"), I.col("lender", "Lender", "text"), I.col("af", "AF paid"),
                      I.col("submitted", "Sent"), I.col("approved", "Approved"), I.col("rejected", "Rejected"),
