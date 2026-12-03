@@ -64,45 +64,10 @@ def _lender_outcomes(f: dict, names: list[str]) -> list[dict]:
 
 LEDGER_COLS = FIN_COLS
 
-# AF paid split by the fee price actually paid (03-Dec-2026): ₹1 promo, ₹99,
-# ₹199, anything else. Same rows as "AF paid" (same filters, basis and AF
-# mask), so the four counts add up to it. "Other price" is shown only when
-# some fee in view was not ₹1/₹99/₹199.
-AF_PRICE_COLS = [I.col("af_p1", "AF @ ₹1 (promo)"), I.col("af_p99", "AF @ ₹99"), I.col("af_p199", "AF @ ₹199")]
-AF_OTHER_COL = I.col("af_pother", "AF other price")
-AF_PRICE_KEYS = ("af_p1", "af_p99", "af_p199", "af_pother")
-
-
-def _af_by_price(f: dict, rules: dict, dim: str) -> dict:
-    """{key: {af_p1, af_p99, af_p199, af_pother}} per ledger key; the None key
-    is kept so the total (sum over every key) matches the ledger's Total row."""
-    basis = f["basis"]
-    b = I.Binder({"d0": f["d0"], "d1": f["d1"]})
-    cte = I.enriched_cte(f, rules, b, where=I.window_sql(basis))
-    af = I.masks(basis)["af"]
-    rows = run_query(f"""
-        WITH {cte}
-        SELECT {dim} AS _key,
-               COUNT(*) FILTER (WHERE {af} AND af_amount <= 1)                      AS af_p1,
-               COUNT(*) FILTER (WHERE {af} AND af_amount = 99)                      AS af_p99,
-               COUNT(*) FILTER (WHERE {af} AND af_amount = 199)                     AS af_p199,
-               COUNT(*) FILTER (WHERE {af} AND (af_amount IS NULL
-                                OR af_amount NOT IN (99, 199) AND af_amount > 1))   AS af_pother
-        FROM _e GROUP BY 1""", b.params)
-    return {r["_key"]: {k: int(r[k]) for k in AF_PRICE_KEYS} for r in rows}
-
-
-def _ledger_cols(show_other: bool) -> list[dict]:
-    out = []
-    for c in LEDGER_COLS:
-        out.append(c)
-        if c["key"] == "af_paid":
-            out += AF_PRICE_COLS + ([AF_OTHER_COL] if show_other else [])
-    return out
 LEDGER_NOTE = ("Conversion % always uses the signup cohort. Click a row to filter the whole dashboard to it. "
-               "Journeys started counts journeys, not unique users (one user can start several). AF paid is "
-               "split by the fee price paid (₹1 promo, ₹99, ₹199); AF ₹ is the total of those fees, so a ₹1 "
-               "promo period adds many AF paid but little AF ₹. Disbursed is the signup cohort to date: journeys started in this range that have "
+               "Journeys started counts journeys, not unique users (one user can start several). AF ₹ is the "
+               "total of the fees actually paid (₹1 promo, ₹99, ₹199 repeat), so a ₹1 promo period adds many "
+               "AF paid but little AF ₹. Disbursed is the signup cohort to date: journeys started in this range that have "
                "been disbursed so far, so it keeps rising as recent journeys progress.")
 
 
@@ -118,11 +83,7 @@ def page(f: dict) -> dict:
                 row["wa_cost"] = float(cf.get(row["name"], 0))
                 row["net"] = row["af_amount"] + row["qm_commission"] - row["partner_share"] - row["wa_cost"]
     tot = I.agg(f, rules, with_costs=True, whatsapp_cost=cost_total)
-    by_price = _af_by_price(f, rules, dim)
-    for row in rows:
-        row.update(by_price.get(row["name"], dict.fromkeys(AF_PRICE_KEYS, 0)))
-    price_tot = {k: sum(v[k] for v in by_price.values()) for k in AF_PRICE_KEYS}
-    cols = [I.col("name", dim_label, "text")] + _ledger_cols(price_tot["af_pother"] > 0)
+    cols = [I.col("name", dim_label, "text")] + LEDGER_COLS
     if dim == "campaign_family":
         cols += [I.col("wa_cost", "WhatsApp cost ₹", "inr"), I.col("net", "Net ₹", "inr")]
     lend = _lender_outcomes(f, [row["name"] for row in rows[:40]])
@@ -136,7 +97,7 @@ def page(f: dict) -> dict:
                  I.kpi("ATS", tot["avg_ticket"], "inr", "average ticket size")],
         "sections": [
             I.lender_split(f, rules),
-            I.table(f"{dim_label} ledger", cols, rows, total=I.clean([{"name": "Total", **tot, **price_tot}])[0], link="channel",
+            I.table(f"{dim_label} ledger", cols, rows, total=I.clean([{"name": "Total", **tot}])[0], link="channel",
                     note=LEDGER_NOTE),
             I.table("Lender outcomes by source (signup cohort)",
                     [I.col("name", dim_label, "text"), I.col("lender", "Lender", "text"), I.col("af", "AF paid"),
