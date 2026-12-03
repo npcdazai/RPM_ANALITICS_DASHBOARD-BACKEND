@@ -263,6 +263,31 @@ def platform_summary_totals(d0: str, d1: str) -> dict | None:
     return row
 
 
+# ── /funnel activity: sign-ups in a range (03-Dec-2026) ─────────────────────
+# Rollup days before TAIL_CUTOFF_DAY + live core_users count from the cutoff:
+# the same split as headline_totals. All time when no range is given.
+def signups_count(date_from: str | None, date_to: str | None) -> int | None:
+    if not ready(METRIC_SOURCE["signups"]):
+        return None
+    cut_ts = f"(({TAIL_CUTOFF_DAY})::timestamp AT TIME ZONE '{TZ}')"
+    if date_from and date_to:
+        roll = "AND day >= %(date_from)s::date AND day <= %(date_to)s::date"
+        tail = (f"created_at >= GREATEST({cut_ts}, %(date_from)s::date::timestamptz) "
+                f"AND created_at < %(date_to)s::date + INTERVAL '1 day'")
+        params = {"date_from": date_from, "date_to": date_to}
+    else:
+        roll, tail, params = "", f"created_at >= {cut_ts}", {}
+    sql = f"""
+        SELECT COALESCE((SELECT SUM(cnt) FROM analytics.daily_metrics
+                         WHERE metric = 'signups' AND day < {TAIL_CUTOFF_DAY} {roll}), 0)::bigint
+             + (SELECT COUNT(*) FROM core_users WHERE {tail}) AS n"""
+    try:
+        return int(run_query(sql, params)[0]["n"])
+    except psycopg2.Error as e:
+        logger.warning("signups rollup read failed (%s) - serving live", e)
+        return None
+
+
 # ── /funnel activity: completed steps (03-Dec-2026) ─────────────────────────
 # Rollup days before TAIL_CUTOFF_DAY + the live query from the cutoff (same
 # split as headline_totals). Rows: k='step', code (NULL for a step with no
