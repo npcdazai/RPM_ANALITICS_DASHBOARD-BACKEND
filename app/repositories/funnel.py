@@ -118,30 +118,32 @@ def fetch_activity(date_from, date_to) -> list[dict]:
         def _in(col):
             return f"{col} IS NOT NULL"
 
+    # "Repeat" for fees and disbursals (03-Dec-2026): the user's FIRST loan
+    # predates the fee / this loan. One hash join against the borrowers'
+    # first-loan dates (~18k) instead of a loan lookup per fee / disbursal:
+    # identical results, A.F. paid 90 days 0.65 s -> 0.22 s.
     rows = run_query(f"""
+        WITH _first_loan AS MATERIALIZED (
+            SELECT borrower_id, MIN(created_at) AS first_at FROM lending_loans GROUP BY 1
+        )
         SELECT 'signups' AS k, 'login_signup' AS code, COUNT(*) AS n, 0 AS rep
         FROM core_users u
         WHERE {_in('u.created_at')}
 
         UNION ALL
         SELECT 'af_paid', 'assessment_fee_payment', COUNT(*),
-               COUNT(*) FILTER (WHERE EXISTS (
-                   SELECT 1 FROM lending_loans l
-                   WHERE l.borrower_id = b.user_id
-                     AND l.created_at < b.processing_fee_paid_at))
+               COUNT(*) FILTER (WHERE fl.first_at < b.processing_fee_paid_at)
         FROM billing_assessment_fees b
+        LEFT JOIN _first_loan fl ON fl.borrower_id = b.user_id
         WHERE b.assessment_fee_confirmed = true
           AND {_in('b.processing_fee_paid_at')}
 
         UNION ALL
         SELECT 'disbursed', 'disbursement', COUNT(*),
-               COUNT(*) FILTER (WHERE EXISTS (
-                   SELECT 1 FROM lending_loans l2
-                   WHERE l2.borrower_id = l.borrower_id
-                     AND l2.loan_id <> l.loan_id
-                     AND l2.created_at < l.created_at))
+               COUNT(*) FILTER (WHERE fl.first_at < l.created_at)   -- an earlier loan exists
         FROM lending_loan_disbursements d
         JOIN lending_loans l ON l.loan_id = d.loan_id
+        LEFT JOIN _first_loan fl ON fl.borrower_id = l.borrower_id
         WHERE d.status = 'completed' AND l.status IN {LOAN_STATUS_SQL}
           AND {_in('d.disbursed_at')}
 
