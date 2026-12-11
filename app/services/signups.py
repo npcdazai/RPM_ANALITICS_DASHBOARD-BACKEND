@@ -16,6 +16,7 @@ import datetime
 
 from app.repositories import signups as repo
 from app.utils.serializers import serialize_rows as _serialize
+from app.utils.dates import now_ist, parse_range, today_ist
 
 
 def monthly() -> list[dict]:
@@ -36,43 +37,57 @@ def by_source() -> list[dict]:
         return []
 
 
-def summary() -> dict:
-    """Backs /summary. Owns the derived-key mutation on its own monthly list."""
-    now = datetime.datetime.now()
-    current_month = now.strftime("%Y-%m")
-    if now.month == 1:
-        last_m = f"{now.year - 1}-12"
-        last_m_dt = datetime.date(now.year - 1, 12, 1)
-    else:
-        last_m = f"{now.year}-{now.month - 1:02d}"
-        last_m_dt = datetime.date(now.year, now.month - 1, 1)
+def _matched_mom(daily_rows, today: datetime.date) -> tuple[int, int, datetime.date]:
+    """(this month to `today`, last month over the same days, last-month 1st).
+
+    11-Dec-2026 (N14): MoM growth compared month-to-date with the whole of
+    last month, so it was always negative early in a month. Now both sides
+    cover days 1..today.day (clamped to last month's length)."""
+    first = today.replace(day=1)
+    last_first = (first - datetime.timedelta(days=1)).replace(day=1)
+    last_end = last_first + datetime.timedelta(days=min(today.day, (first - last_first).days) - 1)
+    day = lambda r: r["day"] if isinstance(r["day"], datetime.date) else datetime.date.fromisoformat(str(r["day"])[:10])  # noqa: E731
+    this_cnt = sum(int(r["cnt"]) for r in daily_rows if first <= day(r) <= today)
+    last_cnt = sum(int(r["cnt"]) for r in daily_rows if last_first <= day(r) <= last_end)
+    return this_cnt, last_cnt, last_first
+
+
+def summary(date_from: str | None = None, date_to: str | None = None) -> dict:
+    """Backs /summary. Owns the derived-key mutation on its own monthly list.
+
+    11-Dec-2026: optional IST range (N12) for the daily chart and a
+    `range_total`; default range = last 90 days. MoM growth compares the
+    same days of both months (N14). Dates are IST (N11)."""
+    d0, d1 = parse_range(date_from, date_to, default_days=91)
+    today = today_ist()
+    last_first = (today.replace(day=1) - datetime.timedelta(days=1)).replace(day=1)
+    last_m = last_first.strftime("%Y-%m")
 
     # Monthly — single query, derive everything from it. Fresh _serialize()
     # output so mutations below never leak into /monthly's response.
     monthly_rows = _serialize(repo.fetch_monthly())
 
     total = 0
-    this_month_cnt = 0
-    last_month_cnt = 0
     cumulative = 0
+    last_month_full = 0
     for i, row in enumerate(monthly_rows):
         total += row["cnt"]
         cumulative += row["cnt"]
         row["cumulative"] = cumulative
-        if row["month"] == current_month:
-            this_month_cnt = row["cnt"]
         if row["month"] == last_m:
-            last_month_cnt = row["cnt"]
+            last_month_full = row["cnt"]
         if i > 0:
             prev = monthly_rows[i - 1]["cnt"]
             row["mom_growth"] = round((row["cnt"] - prev) / prev * 100, 1) if prev > 0 else 0.0
         else:
             row["mom_growth"] = None
 
-    mom_growth = ((this_month_cnt - last_month_cnt) / last_month_cnt * 100) if last_month_cnt > 0 else 0.0
-
-    # Daily — same as /daily, serialized here.
-    daily_rows = repo.fetch_daily_90d()
+    all_daily = repo.fetch_daily_since(min(d0, last_first))
+    this_month_cnt, last_month_same_days, _ = _matched_mom(all_daily, today)
+    mom_growth = ((this_month_cnt - last_month_same_days) / last_month_same_days * 100
+                  if last_month_same_days > 0 else 0.0)
+    day = lambda r: r["day"] if isinstance(r["day"], datetime.date) else datetime.date.fromisoformat(str(r["day"])[:10])  # noqa: E731
+    daily_rows = [r for r in all_daily if d0 <= day(r) <= d1]
 
     # Sources — preserves the original bare-except swallow verbatim.
     try:
@@ -86,10 +101,14 @@ def summary() -> dict:
     return {
         "total_signups": total,
         "this_month": this_month_cnt,
-        "last_month": last_month_cnt,
+        "last_month": last_month_full,
+        "last_month_same_days": last_month_same_days,
         "mom_growth": round(mom_growth, 1),
-        "current_month_label": now.strftime("%B %Y"),
-        "last_month_label": last_m_dt.strftime("%B %Y"),
+        "mom_note": f"1–{today.day} {today:%b} vs the same days of {last_first:%b}",
+        "current_month_label": today.strftime("%B %Y"),
+        "last_month_label": last_first.strftime("%B %Y"),
+        "range": {"from": d0.isoformat(), "to": d1.isoformat()},
+        "range_total": sum(int(r["cnt"]) for r in daily_rows),
         "monthly": monthly_rows,
         "daily": _serialize(daily_rows),
         "sources": sources,
@@ -103,15 +122,13 @@ def kpis() -> dict:
     behavior is kept identical: this re-executes the same SELECT per call."""
     monthly_rows = repo.fetch_monthly()
     total = sum(r["cnt"] for r in monthly_rows)
-    now = datetime.datetime.now()
-    current_month = now.strftime("%Y-%m")
-    this_month_cnt = next((r["cnt"] for r in monthly_rows if r["month"] == current_month), 0)
-    if now.month == 1:
-        last_m = f"{now.year - 1}-12"
-    else:
-        last_m = f"{now.year}-{now.month - 1:02d}"
-    last_month_cnt = next((r["cnt"] for r in monthly_rows if r["month"] == last_m), 0)
-    mom_growth = ((this_month_cnt - last_month_cnt) / last_month_cnt * 100) if last_month_cnt > 0 else 0.0
+    now = now_ist()
+    today = now.date()
+    last_first = (today.replace(day=1) - datetime.timedelta(days=1)).replace(day=1)
+    last_month_cnt = next((r["cnt"] for r in monthly_rows if r["month"] == last_first.strftime("%Y-%m")), 0)
+    # MoM on matched days (N14): this month 1..today vs the same days of last month
+    this_month_cnt, same_days, _ = _matched_mom(repo.fetch_daily_since(last_first), today)
+    mom_growth = ((this_month_cnt - same_days) / same_days * 100) if same_days > 0 else 0.0
 
     return {
         "total_signups": total,

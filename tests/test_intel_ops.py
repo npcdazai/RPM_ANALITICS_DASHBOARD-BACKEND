@@ -108,3 +108,14 @@ def test_leads_mask():
     assert _mask("+91 90000 00105", False) == "******0105"
     assert _mask("9000000105", True) == "9000000105"
     assert _mask(None, False) == ""
+
+
+def test_api_range_clamped_not_refused():
+    """I3 (11-Dec-2026): >31 days is clamped to the last 31 days with a notice."""
+    from app.routers import intel_ops as ops
+    f = ops.clamp_range({"d0": "2026-10-01", "d1": "2026-12-09"}, 31)
+    assert f["d0"] == "2026-11-09" and f["requested_d0"] == "2026-10-01"
+    assert ops.clamp_range({"d0": "2026-12-01", "d1": "2026-12-09"}, 31) == {"d0": "2026-12-01", "d1": "2026-12-09"}
+    out = ops._with_clamp_note(f, {"needs": []})
+    assert "at most 31 days" in out["notice"] and out["needs"][0]["item"] == "Range clamped"
+    assert ops.PAGE_MAX_DAYS.get("api") is None

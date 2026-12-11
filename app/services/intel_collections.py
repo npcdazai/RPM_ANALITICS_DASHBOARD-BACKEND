@@ -100,7 +100,10 @@ def page(f: dict) -> dict:
     npa_days = B.npa_days_of(f, rules)
     L = B.loans(f, npa_days)
     rep = B.payments([x["loan_id"] for x in L])
-    now = B.now_ist()
+    # E4 (11-Dec-2026): "now" = end of the selected range, so an older range shows the book as it stood then
+    now = B.as_of_time(f)
+    L, rep = B.as_of(L, rep, now)
+    asof = B.as_of_label(f)
     edges = parse_buckets(f.get("buckets") or rules.get("ageing_buckets"))
     labels, lo = [], 1
     for e in edges:
@@ -214,13 +217,13 @@ def page(f: dict) -> dict:
     tdone = len({p["loan_id"] for p in rp if p["timing"] in ("early", "same")})
     nyd = [x for x in L if x["due_at"] >= now]
     sections = [
-        table("Ageing (all disbursed loans, as of now) — your buckets: " + ", ".join(x[2] for x in labels),
+        table(f"Ageing (all disbursed loans, {asof}) — your buckets: " + ", ".join(x[2] for x in labels),
               [col("bucket", "Bucket", "text"), col("loans", "Loans"), col("due", "Repayment due ₹", "inr"),
                col("outstanding", "Outstanding ₹", "inr"), col("principal_os", "Principal outstanding ₹", "inr"),
                col("share", "% of outstanding", "pct")], bk,
               note="Buckets come from the 'Ageing buckets' box above (upper limits in days, e.g. 7,15,30,60,90). "
                    "Single bullet repayment per loan; collections serviced for the lender are not QuickMoney income."),
-        table("Delinquency — 0–30 / 31–60 / 61–90 / 90+ DPD (live loans, as of now)",
+        table(f"Delinquency — 0–30 / 31–60 / 61–90 / 90+ DPD (live loans, {asof})",
               [col("bucket", "Bucket", "text"), col("loans", "Loans"), col("pct_loans", "% of live loans", "pct"),
                col("os_prin", "O/s principal ₹", "inr"), col("os_int", "O/s interest ₹", "inr"),
                col("os_pen", "O/s penal ₹", "inr"), col("os_total", "O/s total ₹", "inr"),
@@ -251,7 +254,9 @@ def page(f: dict) -> dict:
                col("outstanding", "Outstanding ₹", "inr"), col("overdue", "Overdue"),
                col("npa", f"NPA ({npa_days}+ DPD)")], by_l),
     ]
-    sections = collection_target_sections(rules, f, L, rep, now) + sections
+    # targets' "today" = the last day of the range (as-of is the midnight after it)
+    tnow = now if asof == "as of now" else now - timedelta(seconds=1)
+    sections = collection_target_sections(rules, f, L, rep, tnow) + sections
     n_rp = len({p["loan_id"] for p in rp})
     return {"buckets": ",".join(map(str, edges)), "npa_days": npa_days,
             "kpis": [kpi("Loans due in period", len(sel), note=f"₹{B.ssum(sel, 'repay_amount')/1e5:,.2f} L scheduled",
@@ -259,7 +264,7 @@ def page(f: dict) -> dict:
                      kpi("Collected (to date)", B.ssum(sel, "collected"), "inr"),
                      kpi("Collection %", _r(B.ssum(sel, "collected"), B.ssum(sel, "repay_amount")), "pct"),
                      kpi("Paid on or before due date", _r(tdone, n_rp), "pct", "share of repaying users, all time"),
-                     kpi("Overdue now", len(od), note=f"₹{B.ssum(od, 'balance')/1e5:,.2f} L outstanding", group="Risk"),
+                     kpi("Overdue now" if asof == "as of now" else f"Overdue {asof}", len(od), note=f"₹{B.ssum(od, 'balance')/1e5:,.2f} L outstanding", group="Risk"),
                      kpi(f"NPA ({npa_days}+ days)", sum(1 for x in L if x["is_npa"]),
                          note=f"₹{B.ssum(L, 'npa_payable')/1e5:,.2f} L payable to lenders"),
                      kpi("Book not yet due", len(nyd), note=f"₹{B.ssum(nyd, 'repay_amount')/1e5:,.2f} L"),

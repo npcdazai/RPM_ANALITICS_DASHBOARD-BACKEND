@@ -20,7 +20,6 @@ Writes (ports of the portal's forms, Mis_portal_manish/app.py:801-842 + intel.ht
 """
 from __future__ import annotations
 
-from datetime import datetime
 
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, Request, Response, UploadFile
 
@@ -34,6 +33,7 @@ from app.routers._intel_common import (
 )
 from app.services import _intel_rules as R
 from app.services import audit
+from app.utils.dates import now_ist
 from app.services import (
     intel_alloc, intel_book_common, intel_collections, intel_economics, intel_limits, intel_npa,
 )
@@ -130,7 +130,7 @@ def alloc_unmapped(request: Request, within: int = Query(0, ge=0, le=365),
     body, n = intel_alloc.unmapped_csv(within)
     audit.write("intel.alloc.unmapped_download", "ok", request=request, actor=principal,
                 metadata={"within": within, "rows": n})
-    return _csv(body, f"QM_unmapped_cases_{datetime.now():%d%b_%H%M}.csv")
+    return _csv(body, f"QM_unmapped_cases_{now_ist():%d%b_%H%M}.csv")
 
 
 @router.post("/alloc/upload")

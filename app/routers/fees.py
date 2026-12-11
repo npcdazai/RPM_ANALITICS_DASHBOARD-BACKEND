@@ -7,7 +7,7 @@ SQL lives in app/repositories/fees.py; Python derivations and
 hazard at the original fees.py:27 is now a service-to-service call inside
 app/services/fees.py.
 """
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 
 from app.core.cache import cached_endpoint
 from app.services import fees as svc
@@ -16,8 +16,11 @@ router = APIRouter()
 
 
 @router.get("/summary")
-def fees_summary():
-    return cached_endpoint("fees_summary", svc.summary)
+def fees_summary(date_from: str | None = Query(None), date_to: str | None = Query(None)):
+    """Optional IST range (inclusive, YYYY-MM-DD): totals, daily rows and the
+    lender `range_*` bucket follow it; lender buckets end on date_to."""
+    svc.parse_range(date_from, date_to)   # 400 before caching a bad key
+    return cached_endpoint(f"fees_summary:{date_from}:{date_to}", lambda: svc.summary(date_from, date_to))
 
 
 @router.get("/kpis")

@@ -23,7 +23,7 @@ from app.services._sql import intel as I
 IST = timezone(timedelta(hours=5, minutes=30))
 
 # metrics.py:945-952
-KPI_LIST = [("signups", "Journeys started", "int"), ("leads_per_day", "Avg leads / day", "int"), ("af_paid", "AF payments", "int"),
+KPI_LIST = [("signups", "Signups", "int"), ("leads_per_day", "Avg leads / day", "int"), ("af_paid", "AF payments", "int"),
             ("af_amount", "AF collections ₹", "inr"), ("avg_af", "Avg AF paid ₹", "inr"), ("eligible_af", "Partner-eligible AF", "int"),
             ("late_af", "Late partner AF", "int"), ("partner_share", "Partner AF share ₹", "inr"), ("af_retained", "AF retained ₹", "inr"),
             ("submitted", "Sent to lender", "int"), ("approved", "Lender approvals", "int"), ("lender_rejected", "Lender rejections", "int"),
@@ -515,7 +515,10 @@ def page_period(f: dict, grain: str) -> dict:
         **({"day": cur[0].isoformat()} if grain == "daily" else {}),
         "range": {"current": fmt_range(cur), "prior": fmt_range(prev), "label": label},
         "kpis": [
-            I.kpi("Journeys started", A["signups"], note=f"prior {B['signups']:,}" if has_prev else ""),
+            # E1 (11-Dec-2026): "Signups" as in the MIS portal (1 signup = 1 journey started in the period)
+            I.kpi("Signups", A["signups"],
+                  note=(f"prior {B['signups']:,} · " if has_prev else "")
+                  + f"{A['leads_per_day']:,.0f} signups a day (signup = journey started)"),
             I.kpi("AF payments", A["af_paid"], note=f"prior {B['af_paid']:,}" if has_prev else ""),
             I.kpi("Disbursals", A["disbursed"], note=f"prior {B['disbursed']:,}" if has_prev else ""),
             I.kpi("Direct contribution", A["contribution"], "inr", f"prior ₹{B['contribution']:,.0f}" if has_prev else ""),
@@ -528,19 +531,19 @@ def page_period(f: dict, grain: str) -> dict:
                   + " · disbursals ÷ AF payments, same period")],
         "sections": [
             I.chart("lines", "History", "period",
-                    [["signups", "Journeys started"], ["af_paid", "AF paid"], ["disbursed", "Disbursed"]], H),
+                    [["signups", "Signups"], ["af_paid", "AF paid"], ["disbursed", "Disbursed"]], H),
             I.table(f"KPI comparison — {fmt_range(cur)} vs {fmt_range(prev)} ({label})",
                     [col("metric", "Metric", "text"), col("cur", "Current", "auto"), col("prev", "Comparison", "auto"),
                      col("abs", "Change", "auto"), col("rel", "Change %", "pct"), col("note", "", "text")],
                     led, note=note, delta=True),
             I.table("History ledger (event dates)",
-                    [col("period", "Period", "text"), col("signups", "Journeys started"), col("af_paid", "AF paid"),
+                    [col("period", "Period", "text"), col("signups", "Signups"), col("af_paid", "AF paid"),
                      col("af_amount", "AF ₹", "inr"), col("disbursed", "Disbursed"), col("principal", "Disbursed ₹", "inr"),
                      col("ats", "ATS ₹", "inr"), col("af_disb", "AF→disb. %", "pct"),
                      col("qm_commission", "QM commission ₹", "inr"), col("contribution", "Contribution ₹", "inr")],
                     H[::-1]),
             I.table(f"By {dim_label}",
-                    [col("name", dim_label, "text"), col("signups", "Journeys started"), col("signups_prev", "prior"),
+                    [col("name", dim_label, "text"), col("signups", "Signups"), col("signups_prev", "prior"),
                      col("af_paid", "AF paid"), col("af_prev", "prior"), col("disbursed", "Disbursed"),
                      col("disb_prev", "prior")],
                     sorted(ch, key=lambda r_: -r_["signups"]), link="channel"),

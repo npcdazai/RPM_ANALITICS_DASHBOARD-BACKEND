@@ -152,9 +152,11 @@ def overview(d0: str, d1: str, channel: str = "all", lender: str = "all",
              "fresh users | repeat users"),
 
         # row 3 — Volume & Conversion
-        _kpi("Journeys started", signups,
-             note=(f"{round(signups / max(_days(d0, d1), 1)):,} a day"),
-             group="Volume & conversion"),
+        # E1/E3 (11-Dec-2026): "Signups" (MIS: 1 signup = 1 journey started); this group is always the
+        # signup cohort (journeys started in the range, followed to outcomes), whatever the basis toggle says
+        _kpi("Signups", signups,
+             note=(f"{round(signups / max(_days(d0, d1), 1)):,} signups a day (signup = journey started)"),
+             group="Volume & conversion (signup cohort — ignores the event/cohort toggle)"),
         _kpi("Signup → AF", conv_signup_to_af, "pct", "signup cohort"),
         _kpi("AF → disbursal", conv_af_to_disbursal, "pct",
              f"signup cohort · fresh {af_to_disb_new}% | repeat {af_to_disb_rep}%"),
@@ -169,7 +171,8 @@ def overview(d0: str, d1: str, channel: str = "all", lender: str = "all",
              f"{eligible_payers:,} eligible · {late_payers:,} late "
              f"(>{window_days}-day window)"),
         _kpi("Direct contribution", contribution, "inr",
-             "AF + commission − partner share"),
+             "AF + commission (net of GST) − partner share · no direct / WhatsApp cost in this view "
+             "(the Intel overview deducts them)"),
         _kpi("Lender rejections", int(agg["lender_rejected"] or 0),
              note=f"{int(agg['screening_exit'] or 0):,} QuickMoney screening exits"),
     ]
@@ -288,9 +291,10 @@ def overview(d0: str, d1: str, channel: str = "all", lender: str = "all",
     sections = [
         {
             "type": "lines",
-            "title": "Daily activity",
+            # N7: always event dates, whatever the basis toggle
+            "title": "Daily activity (event dates — not affected by the basis toggle)",
             "x": "date",
-            "series": [["signups", "Journeys started"], ["af_paid", "AF paid"], ["disbursed", "Disbursed"]],
+            "series": [["signups", "Signups"], ["af_paid", "AF paid"], ["disbursed", "Disbursed"]],
             "rows": daily,
         },
         {
@@ -298,7 +302,7 @@ def overview(d0: str, d1: str, channel: str = "all", lender: str = "all",
             "title": "By lender",
             "columns": [
                 {"key": "name",             "label": "Lender",           "fmt": "text"},
-                {"key": "signups",          "label": "Journeys started", "fmt": "int"},
+                {"key": "signups",          "label": "Signups",          "fmt": "int"},
                 {"key": "af_paid",          "label": "AF paid",          "fmt": "int"},
                 {"key": "af_amount",        "label": "AF ₹",             "fmt": "inr"},
                 {"key": "disbursed",        "label": "Loans",            "fmt": "int"},
@@ -325,10 +329,10 @@ def overview(d0: str, d1: str, channel: str = "all", lender: str = "all",
         },
         {
             "type": "table",
-            "title": "By channel (signup cohort)",
+            "title": "By channel (signup cohort — not affected by the basis toggle)",
             "columns": [
                 {"key": "name", "label": "Channel", "fmt": "text"},
-                {"key": "signups", "label": "Journeys started", "fmt": "int"},
+                {"key": "signups", "label": "Signups", "fmt": "int"},
                 {"key": "af_paid", "label": "AF paid", "fmt": "int"},
                 {"key": "signup_to_af", "label": "Signup→AF", "fmt": "pct"},
                 {"key": "af_amount", "label": "AF ₹", "fmt": "inr"},

@@ -182,7 +182,14 @@ def fetch_analysis_denominators(flt) -> dict:
                -- which pushed "declines / submitted" above one hundred percent).
                -- NB: no percent sign in SQL text here: psycopg2 reads it as a placeholder.
                COUNT(*) FILTER (WHERE {flt.sig_in} AND submitted IS TRUE
-                                  AND cat = 'Lender')                           AS submitted_declined
+                                  AND cat = 'Lender')                           AS submitted_declined,
+               -- N4 (11-Dec-2026): rate numerators on the SAME population as the signups
+               -- denominator (journeys started in the range, rejected at any time), whatever the basis
+               COUNT(*) FILTER (WHERE {flt.sig_in} AND cat IS NOT NULL)           AS cohort_rejected,
+               COUNT(*) FILTER (WHERE {flt.sig_in} AND cat = 'Internal (system checks)') AS cohort_internal,
+               COUNT(*) FILTER (WHERE {flt.sig_in} AND cat = 'Manual (credit team)')     AS cohort_manual,
+               COUNT(*) FILTER (WHERE {flt.sig_in} AND cat = 'Lender')                   AS cohort_lender,
+               COUNT(*) FILTER (WHERE {flt.sig_in} AND cat = 'Unattributed')             AS cohort_unattributed
         FROM _r
     """, flt.params)[0]
 
@@ -195,14 +202,16 @@ def fetch_analysis_series(flt) -> list[dict]:
         _s AS (
             SELECT {flt.bucket('signup_at')} AS period, COUNT(*) AS signups,
                    COUNT(*) FILTER (WHERE submitted IS TRUE) AS submitted,
-                   COUNT(*) FILTER (WHERE submitted IS TRUE AND cat = 'Lender') AS submitted_declined
+                   COUNT(*) FILTER (WHERE submitted IS TRUE AND cat = 'Lender') AS submitted_declined,
+                   COUNT(*) FILTER (WHERE cat IS NOT NULL) AS cohort_rejected
             FROM _r WHERE {flt.sig_in} GROUP BY 1
         ),
         _j AS (
             SELECT {flt.bucket(flt.rej_col)} AS period, cat, COUNT(*) AS n
             FROM _r WHERE cat IS NOT NULL AND {flt.rej_in} GROUP BY 1, 2
         )
-        SELECT COALESCE(s.period, j.period) AS period, s.signups, s.submitted, s.submitted_declined, j.cat, j.n
+        SELECT COALESCE(s.period, j.period) AS period, s.signups, s.submitted, s.submitted_declined,
+               s.cohort_rejected, j.cat, j.n
         FROM _s s FULL JOIN _j j ON j.period = s.period
         ORDER BY 1
     """, flt.params)
@@ -309,6 +318,7 @@ def fetch_analysis_channels(flt, limit: int = 25) -> list[dict]:
             SELECT utm_source,
                    COUNT(*) FILTER (WHERE {flt.sig_in})                                      AS signups,
                    COUNT(*) FILTER (WHERE cat IS NOT NULL AND {flt.rej_in})                  AS rejected,
+                   COUNT(*) FILTER (WHERE cat IS NOT NULL AND {flt.sig_in})                  AS cohort_rejected,
                    COUNT(*) FILTER (WHERE cat = 'Internal (system checks)' AND {flt.rej_in}) AS internal,
                    COUNT(*) FILTER (WHERE cat = 'Manual (credit team)' AND {flt.rej_in})     AS manual,
                    COUNT(*) FILTER (WHERE cat = 'Lender' AND {flt.rej_in})                   AS lender,

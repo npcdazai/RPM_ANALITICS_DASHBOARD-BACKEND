@@ -86,3 +86,14 @@ def test_router_validation():
     with pytest.raises(HTTPException):
         router._filters("x" * 500, None, None)
     assert router._filters(" Maharashtra ", "", None) == {"region": "Maharashtra", "segment": None, "channel": None}
+
+
+def test_n8_one_source_rollup_only_for_profiles(monkeypatch):
+    """N8 (11-Dec-2026): measures journey_facts has never come from the rollup."""
+    from datetime import date as _d
+    from app.repositories import kpis as krepo
+    from app.services import kpis as ksvc
+    asked = {}
+    monkeypatch.setattr(krepo, "fetch_rollup_daily", lambda metrics, lo, hi: asked.setdefault("m", set(metrics)) and {})
+    out = ksvc._daily_from_rollup({"signups", "fees", "profiles", "disbursals"}, _d(2026, 12, 1), _d(2026, 12, 9))
+    assert asked["m"] == {"kyc_profiles"} and set(out) == {"profiles"}

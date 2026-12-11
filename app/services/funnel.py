@@ -141,7 +141,14 @@ def _stages_cohort(date_from, date_to) -> dict:
         prev = users
 
     total = int(rows[0].get("cohort_users") or 0) if rows else 0
+    # E2 (11-Dec-2026): Ready For Disbursal = cohort journeys in progress AT the disbursement step
+    # and not disbursed (AF is paid by then) — the admin export's "Ready For Disbursement"
+    rfd = int(by_code.get("disbursement", {}).get("pending_here") or 0)
+    for st in stages_list:
+        if st["step_code"] == "disbursement":
+            st["ready_for_disbursal"] = rfd
     return {
+        "ready_for_disbursal": rfd,
         "stages": stages_list,
         "summary": _build_summary(stages_list, use_journeys=True),
         "cohort_table": signup_cohort_table({r["idx"]: r for r in rows}, total),
@@ -151,8 +158,8 @@ def _stages_cohort(date_from, date_to) -> dict:
             "split_from": SPLIT_FROM,
             "anchor_stage": "A.F. Paid",
             "mode": "cohort",
-            "unit": "users",
-            "source": "core_users (signed up in range) + latest journey",
+            "unit": "journeys",
+            "source": "journeys started in range (MIS signup) at their furthest point: step, AF payment, disbursed loan",
             "cohort": "signup_day_ist",
         },
     }

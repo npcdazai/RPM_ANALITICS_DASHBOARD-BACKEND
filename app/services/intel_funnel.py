@@ -19,7 +19,9 @@ import re
 from app.core.database import run_query
 from app.services._sql import intel as I
 
-STAGES = I.STAGES
+# E2 (11-Dec-2026): "Ready for disbursal" between lender approval and disbursal. Reached = at the
+# disbursement step now (RFD, I.rfd_sql) or disbursed; stages stay monotonic (each ORs the later ones).
+STAGES = [x for x in I.STAGES if x[0] != "disbursed"] + [("rfd", "Ready for disbursal"), ("disbursed", "Disbursed")]
 _REACH_KEYS = [k for k, _ in STAGES if k != "signup"]   # af_paid … disbursed
 REJ_ORDER = ["Internal (system checks)", "Manual (credit team)", "Lender"]
 _FINTREE = "FINTREE FINANCE PRIVATE LIMITED"
@@ -101,6 +103,7 @@ def _cohort_cte(f: dict, b: I.Binder) -> str:
     return f"""
     _c AS (
         SELECT f.*, COALESCE(f.repeat_cust, FALSE) AS rc, COALESCE(f.restarted, FALSE) AS rs,
+               {I.rfd_sql('f')} AS rfd,
                CASE WHEN f.disbursed THEN f.disbursed_at END AS disb_at
         FROM {I.FACTS} f
         WHERE {I.filters_sql(f, b)} AND {I.in_range('f.signup_at')}
@@ -110,6 +113,7 @@ def _cohort_cte(f: dict, b: I.Binder) -> str:
 def _stage_expr() -> str:
     """np.select order of metrics.py:523-526."""
     return """CASE WHEN c.disbursed THEN 'Disbursed'
+                   WHEN c.rfd THEN 'Ready for disbursal (RFD)'
                    WHEN c.approved THEN 'Approved, not disbursed'
                    WHEN c.lender_rejected THEN 'Lender rejected'
                    WHEN c.submitted THEN 'With lender (underwriting)'
@@ -347,6 +351,8 @@ def page(f: dict) -> dict:
     ats = lambda g: g["prin_sum"] / g["prin_n"] if g["prin_n"] else None  # noqa: E731
 
     kpis = [I.kpi("Cohort signups", n, note=f"fresh {fr['n']:,} · repeat {rp['n']:,}", group="Overall"),
+            I.kpi("Ready for disbursal (RFD)", allr["r_rfd"] - allr["r_disbursed"],
+                  note="cohort journeys at the disbursement step now, AF paid, loan not yet disbursed"),
             I.kpi("Signup → AF", I.r(allr["af"], n), "pct",
                   f"fresh {pct_(I.r(fr['af'], fr['n']))} · repeat {pct_(I.r(rp['af'], rp['n']))}"),
             I.kpi("AF paid → disbursed", afd(allr), "pct", f"fresh {pct_(afd(fr))} · repeat {pct_(afd(rp))}"),

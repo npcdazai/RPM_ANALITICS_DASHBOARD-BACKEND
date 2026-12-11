@@ -8,6 +8,8 @@ app/services/intel_<key>.py.
 PAGE_EXTRAS / PAGE_MAX_DAYS / PAGE_PREPARE let other callers (the Excel export
 job) validate and prepare filters exactly like these routes.
 """
+from datetime import date, timedelta
+
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 
 from app.core.cache import cached_endpoint
@@ -33,7 +35,8 @@ PAGE_EXTRAS: dict = {
     "standards": {},
     "api": {},
 }
-PAGE_MAX_DAYS: dict = {"api": 31}
+PAGE_MAX_DAYS: dict = {}
+API_MAX_DAYS = 31      # lender-call scans stay bounded; longer ranges are clamped, not refused (I3)
 
 
 def _leads_prepare(f: dict, principal: UserPrincipal | None) -> dict:
@@ -88,9 +91,28 @@ def put_standards(request: Request, payload: dict = Body(...),
 
 @router.get("/api", dependencies=[Depends(require_permission("dash.api"))])
 def get_api(request: Request):
-    """API monitoring (portal ops.page_api). Range at most 31 days."""
-    f = _f(request, "api")
-    return cached_endpoint(f"intel_api_{key_of(f)}", lambda: envelope(f, intel_api.page), heavy=True)
+    """API monitoring (portal ops.page_api). I3 (11-Dec-2026): a range longer
+    than 31 days is clamped to its last 31 days with a note (was HTTP 400)."""
+    f = clamp_range(_f(request, "api"), API_MAX_DAYS)
+    return cached_endpoint(f"intel_api_{key_of(f)}", lambda: _with_clamp_note(f, envelope(f, intel_api.page)),
+                           heavy=True)
+
+
+def clamp_range(f: dict, max_days: int) -> dict:
+    """Keep the last `max_days` days of f's range; remember what was asked."""
+    d0, d1 = date.fromisoformat(f["d0"]), date.fromisoformat(f["d1"])
+    if (d1 - d0).days + 1 > max_days:
+        f = {**f, "requested_d0": f["d0"], "d0": (d1 - timedelta(days=max_days - 1)).isoformat()}
+    return f
+
+
+def _with_clamp_note(f: dict, out: dict) -> dict:
+    if f.get("requested_d0"):
+        out["notice"] = (f"API monitoring covers at most {API_MAX_DAYS} days: showing {f['d0']} to {f['d1']} "
+                         f"(you picked {f['requested_d0']} to {f['d1']}).")
+        out["needs"] = [*(out.get("needs") or []),
+                        {"item": "Range clamped", "why": out["notice"], "how": "pick 31 days or fewer"}]
+    return out
 
 
 @router.get("/rules", dependencies=[Depends(require_permission("dash.rules"))])
