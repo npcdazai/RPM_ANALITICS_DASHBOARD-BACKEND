@@ -149,16 +149,20 @@ def page(f: dict) -> dict:
     rules = R.current()
     L = B.loans(f, int(rules.get("npa_days") or 90))
     rep = B.payments([x["loan_id"] for x in L])
-    now = B.now_ist()
+    # I1 (11-Dec-2026): cases needing collection as of the end of the selected range; the
+    # internal-vs-agency period table shows only periods inside the range
+    now = B.as_of_time(f)
+    L_now, _ = B.as_of(L, rep, now)
     A = repo.allocations()
     grain = f.get("grain") or "daily"
-    need = [x for x in L if x["balance"] > 0.5 and x["due_at"] <= now]
+    need = [x for x in L_now if x["balance"] > 0.5 and x["due_at"] <= now]
     act = [a for a in A if a["valid_to"] is None]
     mapped = {a["loan_number"] for a in act}
     self_set = {a["loan_number"] for a in act if a["alloc_type"] == "Self"}
     agency_set = {a["loan_number"] for a in act if a["alloc_type"] == "Agency"}
     kp = [kpi("Cases needing collection", len(need),
-              note=f"due or overdue, unpaid · ₹{B.ssum(need, 'balance')/1e5:,.2f} L", group="Allocation"),
+              note=f"due or overdue, unpaid, {B.as_of_label(f)} · ₹{B.ssum(need, 'balance')/1e5:,.2f} L",
+              group="Allocation"),
           kpi("Allocated now", sum(1 for x in need if x["loan_number"] in mapped),
               note=f"Self {sum(1 for x in need if x['loan_number'] in self_set) if act else 0} · "
                    f"Agency {sum(1 for x in need if x['loan_number'] in agency_set) if act else 0}"),
@@ -191,7 +195,9 @@ def page(f: dict) -> dict:
         p["k"] = kf(p["paid_at"])
     mean = lambda v: (sum(v) / len(v)) if v else None  # noqa: E731
     rows = []
-    for k in sorted({a["k"] for a in A} | {p["k"] for p in P}, reverse=True):
+    kl = 10 if grain == "daily" else 7
+    for k in sorted((k_ for k_ in {a["k"] for a in A} | {p["k"] for p in P}
+                     if f["d0"][:kl] <= k_ <= f["d1"][:kl]), reverse=True):
         r = {"period": k}
         for team, tag in (("Internal team", "in"), ("External agency", "ex")):
             a_ = [a for a in A if a["k"] == k and a["team"] == team]
@@ -240,7 +246,7 @@ def page(f: dict) -> dict:
                        col("tat", "Avg TAT (days)", "days"), col("tat_med", "Median TAT", "days")], team_rows,
                       note="TAT = days from allocation to the case being fully paid. A payment is credited to whoever "
                            "held the case on the payment date, so re-allocations never double count."),
-                table(f"Internal vs agency — {grain}",
+                table(f"Internal vs agency — {grain} ({f['d0']} to {f['d1']})",
                       [col("period", "Date" if grain == "daily" else "Month", "text")] + tc("in", "Internal") + tc("ex", "Agency"),
                       rows),
                 table("By agency / agent",

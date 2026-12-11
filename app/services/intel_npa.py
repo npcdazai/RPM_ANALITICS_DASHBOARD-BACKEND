@@ -92,7 +92,10 @@ def page(f: dict) -> dict:
     npa_days = B.npa_days_of(f, rules)
     L = B.loans(f, npa_days)
     rep = B.payments([x["loan_id"] for x in L])
-    now = B.now_ist()
+    # I1/E4 (11-Dec-2026): the book as of the end of the selected range; the period table shows the range only
+    now = B.as_of_time(f)
+    L, rep = B.as_of(L, rep, now)
+    asof = B.as_of_label(f)
     grain = f.get("grain") or "daily"
     fmt = _KEYF[grain if grain in _KEYF else "daily"]
     N = [x for x in L if x["is_npa"]]
@@ -114,7 +117,9 @@ def page(f: dict) -> dict:
                      "recovered_n": len({p["loan_id"] for p in rr}), "recovered": B.ssum(rr, "amount"),
                      "rec_prin": B.ssum(rr, "p_prin"), "rec_int": B.ssum(rr, "p_int"), "rec_pen": B.ssum(rr, "p_pen"),
                      "stock_n": stock_n, "stock_payable": stock_amt})
-    rows = rows[::-1]
+    kl = len(fmt.replace("%Y", "yyyy").replace("%m", "mm").replace("%d", "dd"))   # ISO key length 10 / 7 / 4
+    rows = [r_ for r_ in rows if f["d0"][:kl] <= r_["period"] <= f["d1"][:kl]][::-1]
+    new_in = [x for x in N if B.in_range(x["npa_at"], f["d0"], f["d1"])]
     by_l = []
     lenders = sorted({x["lender"] for x in N if x["lender"] is not None})
     for ln, g in [(ln, [x for x in N if x["lender"] == ln]) for ln in lenders] + [("Overall", N)]:
@@ -132,7 +137,7 @@ def page(f: dict) -> dict:
     first = PG.paged_rows(detail_all, DETAIL_SPEC, PG.PageReq())
     first_due = min((x["due_at"] for x in L), default=None)
     kpis = [kpi(f"NPA accounts ({npa_days}+ days past due)", len(N),
-                note=f"{_r(len(N), len(L)) or 0:.2f}% of {len(L):,} disbursed loans", group="NPA"),
+                note=f"{_r(len(N), len(L)) or 0:.2f}% of {len(L):,} disbursed loans · {asof}", group="NPA"),
             kpi("Payable to lenders (principal + interest due)", B.ssum(N, "npa_payable"), "inr",
                 "default amount QuickMoney pays"),
             kpi("Recovered after NPA", B.ssum(N, "npa_recovered"), "inr",
@@ -140,7 +145,7 @@ def page(f: dict) -> dict:
                 f"penal {I.inr(B.ssum(N, 'rec_pen'))} · {sum(1 for x in N if x['npa_recovered'] > 0)} accounts"),
             kpi("Net NPA loss", B.ssum(N, "npa_payable") - B.ssum(N, "npa_recovered"), "inr", "payable − recovered"),
             kpi("NPA outstanding — principal", B.ssum(N, "os_prin"), "inr", "still unpaid by the customer",
-                group="NPA outstanding now"),
+                group="NPA outstanding " + ("now" if asof == "as of now" else asof)),
             kpi("NPA outstanding — interest", B.ssum(N, "os_int"), "inr"),
             kpi("NPA outstanding — penal charges", B.ssum(N, "os_pen"), "inr", "charges applied − charges paid"),
             kpi("NPA outstanding — total", B.ssum(N, "os_prin") + B.ssum(N, "os_int") + B.ssum(N, "os_pen"), "inr"),
@@ -148,11 +153,13 @@ def page(f: dict) -> dict:
                 note=f"overdue now, cross {npa_days} DPD later · ₹{B.ssum(soon, 'balance')/1e5:,.2f} L", group="Pipeline"),
             kpi("…within 7 days", sum(1 for x in soon if x["npa_at"] <= now + timedelta(days=7))),
             kpi("…within 30 days", sum(1 for x in soon if x["npa_at"] <= now + timedelta(days=30))),
+            kpi("New NPA in period", len(new_in),
+                note=f"{f['d0']} to {f['d1']} · ₹{B.ssum(new_in, 'npa_payable')/1e5:,.2f} L payable"),
             kpi("Earliest possible NPA date",
                 (first_due + timedelta(days=npa_days)).strftime("%d %b %Y") if first_due else None, "text",
                 "first EMI date + NPA days")]
     sections = [
-        table(f"NPA {grain} — new NPA, amount payable to lender, recovery",
+        table(f"NPA {grain} — new NPA, amount payable to lender, recovery ({f['d0']} to {f['d1']})",
               [col("period", {"daily": "Date", "monthly": "Month", "yearly": "Year"}.get(grain, "Period"), "text"),
                col("new_npa", "New NPA accounts"), col("payable", "Payable to lender ₹", "inr"),
                col("npa_prin", "…principal ₹", "inr"), col("npa_int", "…interest ₹", "inr"),
