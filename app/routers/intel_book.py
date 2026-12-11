@@ -42,12 +42,15 @@ router = APIRouter()
 
 _SOURCES = ("journey_facts", "loan_book")
 
+# as_of (11-Dec-2026): the book as of now (default) or as of the end of the selected range
+AS_OF = choice("now", "range_end", default="now")
+
 PAGE_EXTRAS: dict = {
     "collections": {"buckets": text(60, r"[0-9 ,]+"), "npa_days": integer(1, 720),
-                    "month": month(default_today=False)},
+                    "month": month(default_today=False), "as_of": AS_OF},
     "npa": {"npa_days": integer(1, 720), "grain": choice("daily", "monthly", "yearly"),
-            "limit": integer(1, 5000)},
-    "alloc": {"grain": choice("daily", "monthly")},
+            "limit": integer(1, 5000), "as_of": AS_OF},
+    "alloc": {"grain": choice("daily", "monthly"), "as_of": AS_OF},
     "limits": {"npa_days": integer(1, 720)},
     "economics": {},
 }

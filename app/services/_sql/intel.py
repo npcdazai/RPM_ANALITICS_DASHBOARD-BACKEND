@@ -164,29 +164,43 @@ def in_range(col_: str) -> str:
     return f"({col_} >= %(d0)s::date AND {col_} < (%(d1)s::date + 1))"
 
 
-# ── As-of (E4, 11-Dec-2026) ─────────────────────────────────────────────────
-# "Now" for backlog tables = the end of the selected range (IST midnight after
-# d1), never later than the real now: an older range shows the backlog as it
-# stood then. Needs %(d1)s bound. Identical to now() when the range ends today.
+# ── As-of (E4, 11-Dec-2026; switch added the same day) ──────────────────────
+# Backlog tables are "as of now" by default. With the page switch
+# as_of=range_end they are as of the end of the selected range (IST midnight
+# after d1), never later than the real now: an older range shows the backlog
+# as it stood then. AS_OF needs %(d1)s bound. When the range ends today or
+# later both settings give the same result (the "now" SQL is used).
 AS_OF = "LEAST(now(), (%(d1)s::date + 1)::timestamptz)"
 
 
-def unpaid_lead_as_of(a: str = "") -> str:
-    """Partner lead that had not paid AF (and was not rejected) at AS_OF."""
+def as_of_is_now(f: dict | None) -> bool:
+    """True unless f asks for as_of=range_end AND the range ends before today (IST)."""
+    from app.utils.dates import today_ist
+    return (f or {}).get("as_of") != "range_end" or f["d1"] >= today_ist().isoformat()
+
+
+def as_of_sql(f: dict | None) -> str:
+    return "now()" if as_of_is_now(f) else AS_OF
+
+
+def unpaid_lead_as_of(f: dict | None, a: str = "") -> str:
+    """Partner lead that had not paid AF (and was not rejected): now, or at AS_OF."""
     p = f"{a}." if a else ""
+    if as_of_is_now(f):
+        # metrics.py:276 (portal, as of now)
+        return f"NOT {p}af_paid AND NOT {p}is_direct AND NOT COALESCE({p}is_rejected, FALSE)"
     return (f"{p}signup_at < {AS_OF} AND NOT {p}is_direct "
             f"AND NOT (COALESCE({p}af_paid, FALSE) AND {p}af_at < {AS_OF}) "
             f"AND NOT (COALESCE({p}is_rejected, FALSE) AND COALESCE({p}last_activity_at, {p}signup_at) < {AS_OF})")
 
 
-def age_days_as_of(a: str = "") -> str:
+def age_days_as_of(f: dict | None, a: str = "") -> str:
     p = f"{a}." if a else ""
-    return f"FLOOR(EXTRACT(EPOCH FROM {AS_OF} - {p}signup_at) / 86400)"
+    return f"FLOOR(EXTRACT(EPOCH FROM {as_of_sql(f)} - {p}signup_at) / 86400)"
 
 
 def as_of_label(f: dict) -> str:
-    from app.utils.dates import today_ist
-    return "as of now" if f["d1"] >= today_ist().isoformat() else f"as of end of {f['d1']}"
+    return "as of now" if as_of_is_now(f) else f"as of end of {f['d1']}"
 
 
 def rfd_sql(a: str = "f") -> str:

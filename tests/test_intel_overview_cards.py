@@ -17,7 +17,7 @@ def _agg():
     return a
 
 
-def _page(monkeypatch, wa_ok=True, basis="event"):
+def _page(monkeypatch, wa_ok=True, basis="event", as_of=None):
     monkeypatch.setattr(O.R, "current", lambda: {})
     monkeypatch.setattr(I, "campaign_cost_total", lambda d0, d1: 1500.0)
     monkeypatch.setattr(I, "campaign_import_ok", lambda: wa_ok)
@@ -27,7 +27,10 @@ def _page(monkeypatch, wa_ok=True, basis="event"):
     monkeypatch.setattr(O, "_daily", lambda f: [])
     monkeypatch.setattr(O, "_needs_counts", lambda f, r: {"stuck": 1, "rfd": 171, "inside": 2, "near": 1, "expired": 3})
     monkeypatch.setattr(O, "_signup_users", lambda f: 300)
-    return O.page({"d0": "2026-12-01", "d1": "2026-12-09", "basis": basis})
+    f = {"d0": "2026-12-01", "d1": "2026-12-09", "basis": basis}
+    if as_of:
+        f["as_of"] = as_of
+    return O.page(f)
 
 
 def test_signups_card_restored(monkeypatch):
@@ -43,8 +46,11 @@ def test_rfd_card_and_needs_row(monkeypatch):
     k = {x["label"]: x for x in p["kpis"]}
     assert k["Ready for disbursal (RFD)"]["value"] == 171
     needs = next(s for s in p["sections"] if s.get("title", "").startswith("Needs attention"))
-    assert "as of end of 2026-12-09" in needs["title"]
+    assert needs["title"] == "Needs attention (all history, as of now)"            # default as_of = now
     assert any(r["item"].startswith("Ready for disbursal") for r in needs["rows"])
+    p = _page(monkeypatch, as_of="range_end")
+    needs = next(s for s in p["sections"] if s.get("title", "").startswith("Needs attention"))
+    assert "as of end of 2026-12-09" in needs["title"]
 
 
 def test_fresh_repeat_and_contribution_notes(monkeypatch):
@@ -58,5 +64,22 @@ def test_fresh_repeat_and_contribution_notes(monkeypatch):
 
 def test_as_of_sql():
     assert I.AS_OF == "LEAST(now(), (%(d1)s::date + 1)::timestamptz)"
-    u = I.unpaid_lead_as_of()
+    past = {"d0": "2026-12-01", "d1": "2026-12-09", "as_of": "range_end"}
+    u = I.unpaid_lead_as_of(past)
     assert "af_at < LEAST" in u and "is_direct" in u
+    assert "LEAST" in I.age_days_as_of(past)
+    # default (and a range ending today) = the portal's "as of now" SQL
+    for f in ({"d0": "2026-12-01", "d1": "2026-12-09"}, {"d0": "2026-12-01", "d1": "2999-12-31", "as_of": "range_end"}):
+        assert I.unpaid_lead_as_of(f) == "NOT af_paid AND NOT is_direct AND NOT COALESCE(is_rejected, FALSE)"
+        assert I.age_days_as_of(f) == "FLOOR(EXTRACT(EPOCH FROM now() - signup_at) / 86400)"
+        assert I.as_of_label(f) == "as of now"
+    assert I.as_of_label(past) == "as of end of 2026-12-09"
+
+
+def test_as_of_param_declared():
+    """as_of is a declared page parameter (else 422) on the pages that honour it."""
+    from app.routers import intel_book, intel_core
+    for mod, keys in ((intel_core, ("overview", "af")), (intel_book, ("collections", "npa", "alloc"))):
+        for k in keys:
+            v = mod.PAGE_EXTRAS[k]["as_of"]
+            assert v(None, "as_of") == "now" and v("range_end", "as_of") == "range_end"

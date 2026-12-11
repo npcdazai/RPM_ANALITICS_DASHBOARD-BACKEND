@@ -48,8 +48,8 @@ def page(f: dict) -> dict:
               SELECT COUNT(*) FILTER (WHERE age <= 30) AS inside,
                      COUNT(*) FILTER (WHERE age >= 25 AND age <= 30) AS near,
                      COUNT(*) FILTER (WHERE age > 30) AS expired
-              FROM (SELECT {I.age_days_as_of()} AS age FROM _e
-                    WHERE {I.unpaid_lead_as_of()}) u) x) AS inv
+              FROM (SELECT {I.age_days_as_of(f)} AS age FROM _e
+                    WHERE {I.unpaid_lead_as_of(f)}) u) x) AS inv
         """, b.params)[0]
 
     led = {x["grp"]: x for x in res["ledger"] or []}
