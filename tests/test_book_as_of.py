@@ -36,5 +36,18 @@ def test_as_of_now_is_identity(monkeypatch):
     assert B.as_of(L, rep, now) == (L, rep)
     f = {"d0": "2026-12-01", "d1": "2026-12-11"}
     assert B.as_of_time(f) == now and B.as_of_label(f) == "as of now"
-    f = {"d0": "2026-11-01", "d1": "2026-11-30"}
+    f = {"d0": "2026-12-01", "d1": "2026-12-11", "as_of": "range_end"}
+    assert B.as_of_time(f) == now and B.as_of_label(f) == "as of now"      # range ends today: same as now
+    f = {"d0": "2026-11-01", "d1": "2026-11-30", "as_of": "range_end"}
     assert B.as_of_time(f) == datetime(2026, 12, 1) and B.as_of_label(f).startswith("as of 30 Nov 2026")
+
+
+def test_as_of_switch_defaults_to_now(monkeypatch):
+    """11-Dec-2026 user decision: default = now; as_of=range_end = end of the selected range."""
+    now = datetime(2026, 12, 11, 12)
+    monkeypatch.setattr(B, "now_ist", lambda: now)
+    for f in ({"d0": "2026-12-01", "d1": "2026-12-10"}, {"d0": "2026-12-01", "d1": "2026-12-10", "as_of": "now"}):
+        assert B.as_of_time(f) == now and B.as_of_label(f) == "as of now"
+    f = {"d0": "2026-12-01", "d1": "2026-12-10", "as_of": "range_end"}
+    assert B.as_of_time(f) == datetime(2026, 12, 11)
+    assert B.as_of_label(f) == "as of 10 Dec 2026 (end of day)"

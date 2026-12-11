@@ -1,6 +1,22 @@
-"""Credit — SQL only. See docs/architecture/three-layer-refactor.md §5."""
+"""Credit — SQL only. See docs/architecture/three-layer-refactor.md §5.
+
+Optional IST range (N12, 11-Dec-2026): bureau pulls FETCHED in [d0, d1]
+(kyc_credit_scores.fetched_at, the pull time; filled on every row, indexed —
+the same column the monthly trend already buckets by). A range always runs
+live (the rollups are all-history).
+"""
 from app.core.database import run_query
+from app.repositories import _date_scope as ds
 from app.repositories import rollups
+
+_T = "kyc_credit_scores"
+_RANGE = ds.table_range(_T, "fetched_at")
+
+
+def _run(sql: str, d0=None, d1=None) -> list[dict]:
+    if d1 is None:
+        return run_query(sql)
+    return run_query(ds.scoped(sql, _T, _RANGE), ds.params(d0, d1))
 
 
 def _rollup_or_live(rows, sql: str):
@@ -113,42 +129,48 @@ _SQL_BUREAU_SCORES = """
 """
 
 
-def fetch_score_histogram() -> list[dict]:
-    return run_query(_SQL_SCORE_HISTOGRAM)
+def fetch_score_histogram(d0=None, d1=None) -> list[dict]:
+    return _run(_SQL_SCORE_HISTOGRAM, d0, d1)
 
 
-def fetch_scores() -> list[dict]:
-    return run_query(_SQL_SCORES)
+def fetch_scores(d0=None, d1=None) -> list[dict]:
+    return _run(_SQL_SCORES, d0, d1)
 
 
-def fetch_bureau_distribution() -> list[dict]:
-    return run_query(_SQL_BUREAU_DISTRIBUTION)
+def fetch_bureau_distribution(d0=None, d1=None) -> list[dict]:
+    return _run(_SQL_BUREAU_DISTRIBUTION, d0, d1)
 
 
-def fetch_verification_status() -> list[dict]:
-    return run_query(_SQL_VERIFICATION_STATUS)
+def fetch_verification_status(d0=None, d1=None) -> list[dict]:
+    return _run(_SQL_VERIFICATION_STATUS, d0, d1)
 
 
-def fetch_stats() -> dict:
-    return run_query(_SQL_STATS)[0]
+def fetch_stats(d0=None, d1=None) -> dict:
+    return _run(_SQL_STATS, d0, d1)[0]
 
 
-def fetch_bureau_total() -> int:
+def fetch_bureau_total(d0=None, d1=None) -> int:
+    if d1 is not None:
+        return _run(_SQL_BUREAU_TOTAL, d0, d1)[0]["cnt"]
     t = rollups.headline_totals()
     return t["bureau"] if t else run_query(_SQL_BUREAU_TOTAL)[0]["cnt"]
 
 
-def fetch_score_buckets() -> list[dict]:
-    return run_query(_SQL_SCORE_BUCKETS)
+def fetch_score_buckets(d0=None, d1=None) -> list[dict]:
+    return _run(_SQL_SCORE_BUCKETS, d0, d1)
 
 
-def fetch_monthly_trend() -> list[dict]:
+def fetch_monthly_trend(d0=None, d1=None) -> list[dict]:
+    if d1 is not None:
+        return _run(_SQL_MONTHLY_TREND, d0, d1)
     return _rollup_or_live(rollups.credit_monthly_trend(), _SQL_MONTHLY_TREND)
 
 
-def fetch_monthly_quality() -> list[dict]:
+def fetch_monthly_quality(d0=None, d1=None) -> list[dict]:
+    if d1 is not None:
+        return _run(_SQL_MONTHLY_QUALITY, d0, d1)
     return _rollup_or_live(rollups.credit_monthly_quality(), _SQL_MONTHLY_QUALITY)
 
 
-def fetch_bureau_scores() -> list[dict]:
-    return run_query(_SQL_BUREAU_SCORES)
+def fetch_bureau_scores(d0=None, d1=None) -> list[dict]:
+    return _run(_SQL_BUREAU_SCORES, d0, d1)

@@ -3,6 +3,9 @@
 Two bare-except: return [] swallows preserved verbatim — one around the
 journey_workflow_steps call in summary(), one in step_completion(). Keep
 them: the original path tolerates a missing/incomplete steps table.
+
+d0/d1 (N12, 11-Dec-2026): optional inclusive IST days on the journey start;
+None = all history (the original behaviour).
 """
 from app.repositories import dropoff as repo
 from app.utils.serializers import serialize_rows as _serialize
@@ -12,9 +15,9 @@ def _not_mpin(s: str) -> bool:
     return "mpin" not in s.lower()
 
 
-def summary() -> dict:
+def summary(d0=None, d1=None) -> dict:
     """Backs /summary. One combined query + a time query + a steps query."""
-    combined = repo.fetch_combined()
+    combined = repo.fetch_combined(d0, d1)
 
     step_map: dict = {}
     current_map: dict = {}
@@ -45,10 +48,10 @@ def summary() -> dict:
     dropped = sum(v for k, v in step_map.items() if k != "Completed / Active")
     drop_rate = (dropped / total_workflows * 100) if total_workflows > 0 else 0
 
-    time_rows = repo.fetch_time_analysis_filtered()
+    time_rows = repo.fetch_time_analysis_filtered(d0, d1)
 
     try:
-        comp_rows = repo.fetch_step_completion_filtered()
+        comp_rows = repo.fetch_step_completion_filtered(d0, d1)
         step_completion_list = _serialize(comp_rows)
         for row in step_completion_list:
             t = row["total"] or 1
@@ -70,32 +73,32 @@ def summary() -> dict:
     }
 
 
-def steps() -> list[dict]:
-    return _serialize(repo.fetch_dropoff_steps())
+def steps(d0=None, d1=None) -> list[dict]:
+    return _serialize(repo.fetch_dropoff_steps(d0, d1))
 
 
-def current_steps() -> list[dict]:
-    return _serialize(repo.fetch_current_steps())
+def current_steps(d0=None, d1=None) -> list[dict]:
+    return _serialize(repo.fetch_current_steps(d0, d1))
 
 
-def workflow_status() -> list[dict]:
-    return _serialize(repo.fetch_workflow_status())
+def workflow_status(d0=None, d1=None) -> list[dict]:
+    return _serialize(repo.fetch_workflow_status(d0, d1))
 
 
-def time_analysis() -> list[dict]:
-    return _serialize(repo.fetch_time_analysis())
+def time_analysis(d0=None, d1=None) -> list[dict]:
+    return _serialize(repo.fetch_time_analysis(d0, d1))
 
 
-def step_completion() -> list[dict]:
+def step_completion(d0=None, d1=None) -> list[dict]:
     """Preserves the original bare-except swallow verbatim."""
     try:
-        return _serialize(repo.fetch_step_completion())
+        return _serialize(repo.fetch_step_completion(d0, d1))
     except Exception:
         return []
 
 
-def kpis() -> dict:
-    rows = repo.fetch_kpi_rows()
+def kpis(d0=None, d1=None) -> dict:
+    rows = repo.fetch_kpi_rows(d0, d1)
     total = sum(r["cnt"] for r in rows)
     completed = sum(r["cnt"] for r in rows if r["status"] == "completed")
     dropped = sum(r["cnt"] for r in rows if r["step"] != "Completed / Active")

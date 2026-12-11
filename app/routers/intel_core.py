@@ -18,12 +18,15 @@ from app.services import (
 
 router = APIRouter()
 
+# as_of (11-Dec-2026): backlog / book tables as of now (default) or as of the end of the selected range
+AS_OF = choice("now", "range_end", default="now")
+
 PAGE_EXTRAS: dict = {
-    "overview": {},
+    "overview": {"as_of": AS_OF},
     "channels": {},
     "lender": {"top_mode": choice("count", "pct"), "bottom_mode": choice("count", "pct")},
     "matrix": {},
-    "af": {},
+    "af": {"as_of": AS_OF},
     "repeat": {},
     "segments": {"segment": choice(*intel_segments.DIMS)},
 }

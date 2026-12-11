@@ -558,9 +558,14 @@ def _drill_slice(date_from, date_to, basis, lender, channel, cat_key, reason, su
     if reason:
         want = reason.strip().lower()
         seen = set()
-        for r in repo.fetch_analysis_reasons(flt):
-            if r["cat"] == cat and classify(cat, r["jrr"], r["lrr"])[0].lower() == want:
-                seen.add((r["jrr"] or "", r["lrr"] or ""))
+        # N4: on the event basis the rate counts the signup cohort's rejections too, so
+        # resolve the label over both populations (texts seen only in one still match)
+        sources = [flt] + ([AnalysisFilter(date_from, date_to, "cohort", lender, channel, [])]
+                           if basis == "event" and flt.date_from and flt.date_to else [])
+        for f in sources:
+            for r in repo.fetch_analysis_reasons(f):
+                if r["cat"] == cat and classify(cat, r["jrr"], r["lrr"])[0].lower() == want:
+                    seen.add((r["jrr"] or "", r["lrr"] or ""))
         if not seen:
             return flt, None, base
         rj, rl = [k[0] for k in seen], [k[1] for k in seen]
@@ -579,7 +584,8 @@ def drill_extra(date_from, date_to, basis="cohort", lender=None, channel=None,
     segments: dict[str, list] = {dd: [] for dd in SEGMENT_DIMS}
     for s in d["segments"]:
         segments[s["dim"]].append({"segment": s["seg"], "n": int(s["n"]), "signups": int(s["signups"]),
-                                   "rate": _pct(s["n"], s["signups"]), "share": _pct(s["n"], n)})
+                                   # N4: same journeys in numerator and denominator
+                                   "rate": _pct(s.get("cohort_n"), s["signups"]), "share": _pct(s["n"], n)})
     for dd in SEGMENT_DIMS:
         segments[dd] = sorted(segments[dd], key=lambda x: -x["n"])[:10]
     bands = {int(b["band"]): b for b in d["score_bands"]}
@@ -610,12 +616,15 @@ def drill(date_from, date_to, basis="cohort", lender=None, channel=None,
 
     # per-period series: count, AF ₹ at stake, median time to rejection, rate
     sig = {x["period"]: int(x["n"]) for x in d["sig_series"]}
+    # N4 (11-Dec-2026): the rate's numerator is the slice's rejections among that period's
+    # signups (by signup date), not the event-dated count shown as `n`
+    coh = {x["period"]: int(x["n"]) for x in d.get("cohort_series") or []}
     ser = {x["period"]: x for x in d["series"]}
     series = []
     for p in flt.periods(set(ser) | set(sig)):
         x = ser.get(p) or {}
         cnt = int(x.get("n") or 0)
-        series.append({"period": p, "n": cnt, "signups": sig.get(p, 0), "rate": _pct(cnt, sig.get(p, 0)),
+        series.append({"period": p, "n": cnt, "signups": sig.get(p, 0), "rate": _pct(coh.get(p, 0), sig.get(p, 0)),
                        "af_amount": _f(x.get("af_amount")) or 0.0, "med_hrs": _f(x.get("med_hrs"))})
 
     # readable reasons in this slice (+ exact texts and credit rules)
@@ -675,7 +684,9 @@ def drill(date_from, date_to, basis="cohort", lender=None, channel=None,
         **base, "found": True,
         "totals": {
             "n": n, "pct_of_all_rejected": _pct(n, d["all_rejected"]), "pct_of_category": _pct(n, d["cat_rejected"]),
-            "pct_of_signups": _pct(n, signups), "signups": signups, "all_rejected": int(d["all_rejected"] or 0),
+            # N4: share of the signup cohort rejected in this slice (same journeys as `signups`)
+            "pct_of_signups": _pct(int(d.get("cohort_n") or 0), signups), "cohort_n": int(d.get("cohort_n") or 0),
+            "signups": signups, "all_rejected": int(d["all_rejected"] or 0),
             "af_n": int(t.get("af_n") or 0), "af_amount": _f(t.get("af_amount")) or 0.0,
             "med_hrs": _f(t.get("med_hrs")), "p90_hrs": _f(t.get("p90_hrs")),
             "customers": int(t.get("customers") or 0), "recovered": int(t.get("recovered") or 0),
@@ -691,7 +702,7 @@ def drill(date_from, date_to, basis="cohort", lender=None, channel=None,
                               "med_hrs": v["med_hrs"]} for k, v in lenders.items()), key=lambda x: -x["n"]),
         "channels": [{"channel": "Direct / untagged" if c["utm_source"] in (None, "", "unknown") else c["utm_source"],
                       "n": int(c["n"]), "share": _pct(c["n"], n), "signups": int(c["signups"] or 0),
-                      "rate": _pct(c["n"], c["signups"])} for c in d["channels"]],
+                      "rate": _pct(c.get("cohort_n"), c["signups"])} for c in d["channels"]],   # N4
         "steps": sorted(({"step": s["step"], "n": int(s["n"]), "pct": _pct(s["n"], n), "med_hrs": _f(s["med_hrs"])}
                          for s in d["steps"]), key=lambda s: (order.get(s["step"], 99), -s["n"])),
         "time_to_rejection": [{"bucket": TTR_BUCKETS[b], "n": next((int(x["n"]) for x in d["ttr"] if int(x["bucket"]) == b), 0)}

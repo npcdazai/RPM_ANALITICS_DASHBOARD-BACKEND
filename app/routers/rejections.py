@@ -126,7 +126,7 @@ def rejections_drill(
     Segments and bureau-score bands come from /drill/extra."""
     date_from, date_to, basis, lender, channel = _clean_filters(date_from, date_to, basis, lender, channel)
     category, reason, subset = _clean_slice(category, reason, subset)
-    key = (f"rejections_drill_v2_{date_from}_{date_to}_{basis}_{lender}_{channel}_"
+    key = (f"rejections_drill_v3_{date_from}_{date_to}_{basis}_{lender}_{channel}_"
            f"{category}_{subset}_{(reason or '').lower()}")
     return cached_endpoint(key, lambda: svc.drill(date_from, date_to, basis, lender, channel, category, reason, subset),
                            heavy=True)
@@ -142,7 +142,7 @@ def rejections_drill_extra(
     and the customers' actual bureau-score bands."""
     date_from, date_to, basis, lender, channel = _clean_filters(date_from, date_to, basis, lender, channel)
     category, reason, subset = _clean_slice(category, reason, subset)
-    key = (f"rejections_drill_extra_v1_{date_from}_{date_to}_{basis}_{lender}_{channel}_"
+    key = (f"rejections_drill_extra_v2_{date_from}_{date_to}_{basis}_{lender}_{channel}_"
            f"{category}_{subset}_{(reason or '').lower()}")
     return cached_endpoint(
         key, lambda: svc.drill_extra(date_from, date_to, basis, lender, channel, category, reason, subset), heavy=True)
