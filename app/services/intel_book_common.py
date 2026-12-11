@@ -105,9 +105,12 @@ def payments(loan_ids: list[str]) -> list[dict]:
 
 
 def as_of_time(f: dict) -> datetime:
-    """E4 (11-Dec-2026): the moment "now" means on a book page = the end of
-    the selected range (IST midnight after date_to), never later than now.
-    Picking an older range shows overdue / not-yet-due as of that date."""
+    """E4 (11-Dec-2026): the moment "now" means on a book page. Default
+    (as_of=now): now. With as_of=range_end: the end of the selected range
+    (IST midnight after date_to), never later than now — picking an older
+    range shows overdue / not-yet-due as of that date."""
+    if f.get("as_of") != "range_end":
+        return now_ist()
     end = datetime.fromisoformat(f["d1"]) + timedelta(days=1)
     return min(end, now_ist())
 

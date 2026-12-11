@@ -41,25 +41,30 @@ def _daily(f: dict) -> list[dict]:
 
 
 def _needs_counts(f: dict, rules: dict) -> dict:
-    """All-history backlog on the sliced frame (metrics.py:276-279), as of the
-    end of the selected range (E4, 11-Dec-2026; = now when the range ends today).
+    """All-history backlog on the sliced frame (metrics.py:276-279): as of now
+    (default) or, with as_of=range_end, as of the end of the selected range
+    (E4, 11-Dec-2026; = now when the range ends today).
     RFD (E2): at the disbursement step, AF paid, not rejected, loan not yet
     disbursed or cancelled — the admin export's "Ready For Disbursement"."""
     b = I.Binder({"d1": f["d1"]})
     A = I.AS_OF
+    if I.as_of_is_now(f):
+        stuck = ("af_paid AND disbursed IS NOT TRUE AND lender_rejected IS NOT TRUE "
+                 "AND screening_exit IS NOT TRUE")
+    else:
+        stuck = (f"af_paid AND af_at < {A} "
+                 f"AND NOT (COALESCE(disbursed, FALSE) AND disbursed_at < {A}) "
+                 f"AND NOT (COALESCE(lender_rejected, FALSE) AND COALESCE(lender_rejected_at, last_activity_at) < {A}) "
+                 f"AND NOT (COALESCE(screening_exit, FALSE) AND last_activity_at < {A})")
     row = run_query(f"""
         WITH {I.enriched_cte(f, rules, b)},
         _u AS (
-            SELECT {I.age_days_as_of()} AS age
-            FROM _e WHERE {I.unpaid_lead_as_of()}
+            SELECT {I.age_days_as_of(f)} AS age
+            FROM _e WHERE {I.unpaid_lead_as_of(f)}
         )
         SELECT
             -- flags are nullable in journey_facts (migration 009); NULL = False as in pandas
-            (SELECT COUNT(*) FROM _e WHERE af_paid AND af_at < {A}
-                                        AND NOT (COALESCE(disbursed, FALSE) AND disbursed_at < {A})
-                                        AND NOT (COALESCE(lender_rejected, FALSE)
-                                                 AND COALESCE(lender_rejected_at, last_activity_at) < {A})
-                                        AND NOT (COALESCE(screening_exit, FALSE) AND last_activity_at < {A})) AS stuck,
+            (SELECT COUNT(*) FROM _e WHERE {stuck}) AS stuck,
             (SELECT COUNT(*) FROM _e WHERE {I.rfd_sql('_e')}) AS rfd,
             (SELECT COUNT(*) FROM _u WHERE age <= 30) AS inside,
             (SELECT COUNT(*) FROM _u WHERE age >= 25 AND age <= 30) AS near,
