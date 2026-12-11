@@ -22,6 +22,7 @@ _TABLES: dict[tuple[str, str], tuple[str, str, str]] = {
     ("alloc", "upload_log"): ("app.services.intel_alloc", "log_page", "LOG_SPEC"),
     ("economics", "expenses"): ("app.services.intel_economics", "expenses_page", "EXPENSES_SPEC"),
     ("campaigns", "campaigns"): ("app.services.intel_campaigns", "campaigns_page", "CAMPAIGNS_SPEC"),
+    ("infunnel", "list"): ("app.services.intel_infunnel", "table_page", "TABLE_SPEC"),
 }
 
 

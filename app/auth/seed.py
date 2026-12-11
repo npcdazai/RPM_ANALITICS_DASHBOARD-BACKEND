@@ -57,6 +57,7 @@ PERMISSIONS: list[tuple[str, str, str, str]] = [
     ("dash.af", "AF & attribution", "Intel · Journey", "AF & attribution"),
     ("dash.segments", "Customer segments", "Intel · Journey", "Customer segments"),
     ("dash.repeat", "Repeated customer", "Intel · Journey", "Repeat customers"),
+    ("dash.infunnel", "In-funnel now", "Intel · Journey", "Who is in the funnel right now (AF not paid / AF paid, not disbursed)"),
     ("dash.collections", "Servicing & collections", "Intel · Collections", "Servicing & collections"),
     ("dash.servicing_collections", "Servicing & collections", "Collections", "Servicing & collections (legacy key)"),
     ("dash.npa", "NPA", "Intel · Collections", "NPA"),
