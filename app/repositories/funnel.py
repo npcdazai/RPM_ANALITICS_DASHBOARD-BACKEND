@@ -14,6 +14,7 @@ derivation logic in services/funnel.py.
 from app.core.database import run_query
 from app.services._sql.disbursed import LOAN_STATUS_SQL, completed_disbursal
 from app.repositories import rollups
+from app.services._sql.journeys import not_test_predicate
 
 
 def _rollup_or_live(rows, sql: str):
@@ -23,89 +24,76 @@ def _rollup_or_live(rows, sql: str):
 
 # ── /stages (cohort mode) ─────────────────────────────────────────────────────
 def fetch_stages_cohort(date_from, date_to, codes: list[str]) -> list[dict]:
-    """Cohort funnel: users who signed up in the range + the furthest point any of their
-    journeys reached (02-Dec-2026; AF from payments, disbursal from disbursed loans).
+    """Sign-up cohort funnel, one row per journey (11-Dec-2026, N2 + N10).
 
-    The cohort is the users whose sign-up (core_users.created_at) falls on an
-    IST day in the range. 02-Dec-2026: read straight from core_users with an
-    indexed created_at range. It used to be SELECT DISTINCT user_id FROM
-    v_total_application_report WHERE signup_day_ist BETWEEN ...: the same users
-    (the view is one row per core_users row, signup_day_ist = IST day of
-    created_at), but the view's window function (row_number for "Sr No") stops
-    the filter being pushed down, so every request built the whole view for
-    all ~715k users first (114-140 s even for one day). The session runs in
-    Asia/Kolkata, so 'YYYY-MM-DD'::date bounds are IST midnights."""
+    Cohort = application journeys started on an IST day in the range
+    (journey_workflows.created_at) — the MIS portal's definition of a
+    signup (mis_portal intel/data.py: signup_at = journey created_at, one
+    row per journey; test users excluded). It used to be core_users created
+    in the range, placed at their LATEST journey only, so a user disbursed
+    on an earlier application who then restarted fell out of Disbursed.
+    Each journey is placed at the furthest point it reached: its step, its
+    first completed non-simulated AF payment (billing_payments, via the
+    application's KYC), and a genuinely disbursed loan on the application
+    (disbursed.py rule). Fresh/repeat: repeat = the customer already had a
+    disbursed loan before this AF payment (MIS `repeat_af`).
+    Row shape unchanged (cohort_users = journeys)."""
     if date_from and date_to:
-        u_where = ("WHERE u.created_at >= %(date_from)s::date "
-                   "AND u.created_at < %(date_to)s::date + 1")
+        w_where = ("AND w.created_at >= %(date_from)s::date "
+                   "AND w.created_at < %(date_to)s::date + 1")
         params = {"date_from": date_from, "date_to": date_to}
     else:
-        u_where = ""
+        w_where = ""
         params = {}
 
     return run_query(f"""
-        WITH cohort AS (
-            SELECT u.user_id
-            FROM core_users u
-            {u_where}
+        WITH cohort AS MATERIALIZED (
+            SELECT w.workflow_id, w.user_id, w.application_id, w.overall_status,
+                   array_position(%(codes)s::text[], w.current_step) AS cur_idx,
+                   CASE WHEN w.overall_status = 'completed' AND w.current_step = 'disbursement'
+                            THEN %(n_stages)s
+                        ELSE COALESCE(array_position(%(codes)s::text[], w.current_step) - 1, 1) END AS prog
+            FROM journey_workflows w
+            WHERE {not_test_predicate('w.user_id')} {w_where}
         ),
-        -- 02-Dec-2026: a user is placed at the FURTHEST point reached on ANY of their applications,
-        -- not only the latest one (a user disbursed on an earlier application, then starting a new
-        -- one, was counted at the new one's first step: Nov 3,537 disbursed vs 3,889 in the DB).
-        wf AS (
-            SELECT c.user_id, w.current_step, w.overall_status, w.cur_idx, w.prog
-            FROM cohort c
-            LEFT JOIN LATERAL (
-                SELECT w2.current_step, w2.overall_status,
-                       array_position(%(codes)s::text[], w2.current_step) AS cur_idx,
-                       CASE WHEN w2.overall_status = 'completed' AND w2.current_step = 'disbursement'
-                                THEN %(n_stages)s
-                            ELSE COALESCE(array_position(%(codes)s::text[], w2.current_step) - 1, 1) END AS prog
-                FROM journey_workflows w2
-                WHERE w2.user_id = c.user_id
-                ORDER BY prog DESC, w2.created_at DESC
-                LIMIT 1
-            ) w ON TRUE
-        ),
-        -- AF from the actual completed, non-simulated payments (same source as the Fees page and Intel),
-        -- not the lagging billing_assessment_fees.assessment_fee_confirmed flag.
         af AS (
-            SELECT c.user_id, MAX(b.completed_at) AS paid_at
+            SELECT c.workflow_id, c.user_id, MIN(b.completed_at) AS paid_at
             FROM cohort c
-            JOIN billing_payments b ON b.user_id = c.user_id
+            JOIN kyc_profiles k ON k.application_id = c.application_id
+            JOIN billing_payments b ON b.kyc_id = k.kyc_id
              AND b.payment_type = 'assessment_fee' AND b.status = 'completed'
              AND NOT COALESCE(b.is_simulation, false)
-            GROUP BY 1
+            GROUP BY 1, 2
         ),
-        -- a genuinely disbursed loan counts as disbursed even when the journey row lags
         disb AS (
-            SELECT DISTINCT c.user_id
+            SELECT DISTINCT c.workflow_id
             FROM cohort c
-            JOIN lending_loans l ON l.borrower_id = c.user_id AND l.status IN {LOAN_STATUS_SQL}
+            JOIN lending_loans l ON l.application_id = c.application_id AND l.status IN {LOAN_STATUS_SQL}
             JOIN lending_loan_disbursements d ON d.loan_id = l.loan_id AND d.status = 'completed'
         ),
         fee AS (
-            SELECT af.user_id,
+            SELECT af.workflow_id,
                    EXISTS (
                        SELECT 1 FROM lending_loans l
-                       WHERE l.borrower_id = af.user_id
-                         AND l.created_at < af.paid_at
+                       JOIN lending_loan_disbursements d ON d.loan_id = l.loan_id AND d.status = 'completed'
+                       WHERE l.borrower_id = af.user_id AND l.status IN {LOAN_STATUS_SQL}
+                         AND d.disbursed_at < af.paid_at
                    ) AS is_repeat
             FROM af
         ),
         u0 AS (
-            SELECT wf.user_id, wf.cur_idx, wf.overall_status,
+            SELECT c.workflow_id, c.cur_idx, c.overall_status,
                    COALESCE(fee.is_repeat, false) AS is_repeat,
-                   (fee.user_id IS NOT NULL)      AS fee_matched,
-                   GREATEST(COALESCE(wf.prog, 1),
-                            CASE WHEN fee.user_id IS NOT NULL THEN %(af_idx)s END,
-                            CASE WHEN disb.user_id IS NOT NULL THEN %(n_stages)s END) AS done_n
-            FROM wf
-            LEFT JOIN fee  ON fee.user_id  = wf.user_id
-            LEFT JOIN disb ON disb.user_id = wf.user_id
+                   (fee.workflow_id IS NOT NULL)  AS fee_matched,
+                   GREATEST(c.prog,
+                            CASE WHEN fee.workflow_id IS NOT NULL THEN %(af_idx)s END,
+                            CASE WHEN disb.workflow_id IS NOT NULL THEN %(n_stages)s END) AS done_n
+            FROM cohort c
+            LEFT JOIN fee  ON fee.workflow_id  = c.workflow_id
+            LEFT JOIN disb ON disb.workflow_id = c.workflow_id
         ),
-        u AS (   -- rejected / waiting at a stage only if the user has not got past it another way
-            SELECT user_id, is_repeat, fee_matched, done_n,
+        u AS (   -- rejected / waiting at a stage only if the journey has not got past it another way
+            SELECT workflow_id, is_repeat, fee_matched, done_n,
                    CASE WHEN overall_status = 'rejected'    AND done_n < cur_idx THEN cur_idx END AS rejected_idx,
                    CASE WHEN overall_status = 'in_progress' AND done_n < cur_idx THEN cur_idx END AS pending_idx
             FROM u0
@@ -160,12 +148,15 @@ def fetch_activity(date_from, date_to) -> list[dict]:
         {signups_sql}
 
         UNION ALL
+        -- 11-Dec-2026 (N6): AF = completed, non-simulated assessment-fee payments by completed_at
+        -- (Fees page, Intel and the MIS portal), not the lagging confirmed flag on billing_assessment_fees.
         SELECT 'af_paid', 'assessment_fee_payment', COUNT(*),
-               COUNT(*) FILTER (WHERE fl.first_at < b.processing_fee_paid_at)
-        FROM billing_assessment_fees b
+               COUNT(*) FILTER (WHERE fl.first_at < b.completed_at)
+        FROM billing_payments b
         LEFT JOIN _first_loan fl ON fl.borrower_id = b.user_id
-        WHERE b.assessment_fee_confirmed = true
-          AND {_in('b.processing_fee_paid_at')}
+        WHERE b.payment_type = 'assessment_fee' AND b.status = 'completed'
+          AND NOT COALESCE(b.is_simulation, false)
+          AND {_in('b.completed_at')}
 
         UNION ALL
         SELECT 'disbursed', 'disbursement', COUNT(*),
@@ -297,11 +288,14 @@ def fetch_counts_kyc(date_from, date_to) -> int:
 
 
 def fetch_counts_fees(date_from, date_to) -> int:
+    # 11-Dec-2026 (N6): completed non-simulated AF payments by payment date (was the
+    # assessment_fee_confirmed flag, bucketed by the fee row's created_at).
     row = run_query(
         f"SELECT COUNT(*) AS fees_paid "
-        f"FROM billing_assessment_fees "
-        f"WHERE assessment_fee_confirmed = true "
-        f"{_d('created_at', date_from, date_to)}"
+        f"FROM billing_payments "
+        f"WHERE payment_type = 'assessment_fee' AND status = 'completed' "
+        f"AND NOT COALESCE(is_simulation, false) AND completed_at IS NOT NULL "
+        f"{_d('completed_at', date_from, date_to)}"
     )
     return row[0]["fees_paid"]
 
@@ -351,10 +345,12 @@ _SQL_MONTHLY_KYC = """
     GROUP BY 1 ORDER BY 1
 """
 
+# 11-Dec-2026 (N6): AF by PAYMENT month from completed, non-simulated payments.
 _SQL_MONTHLY_FEES = """
-    SELECT TO_CHAR(created_at, 'YYYY-MM') AS month, COUNT(*) AS cnt
-    FROM billing_assessment_fees
-    WHERE created_at IS NOT NULL AND assessment_fee_confirmed = true
+    SELECT TO_CHAR(completed_at, 'YYYY-MM') AS month, COUNT(*) AS cnt
+    FROM billing_payments
+    WHERE payment_type = 'assessment_fee' AND status = 'completed'
+      AND NOT COALESCE(is_simulation, false) AND completed_at IS NOT NULL
     GROUP BY 1 ORDER BY 1
 """
 
@@ -378,7 +374,7 @@ def fetch_monthly_kyc() -> list[dict]:
 
 
 def fetch_monthly_fees() -> list[dict]:
-    return _rollup_or_live(rollups.monthly_count("af_confirmed_created"), _SQL_MONTHLY_FEES)
+    return _rollup_or_live(rollups.monthly_count("af_paid"), _SQL_MONTHLY_FEES)
 
 
 def fetch_monthly_loans() -> list[dict]:

@@ -151,8 +151,8 @@ def _stages_cohort(date_from, date_to) -> dict:
             "split_from": SPLIT_FROM,
             "anchor_stage": "A.F. Paid",
             "mode": "cohort",
-            "unit": "users",
-            "source": "core_users (signed up in range) + furthest journey, AF payments, disbursed loans",
+            "unit": "journeys",
+            "source": "journeys started in range (MIS signup) at their furthest point: step, AF payment, disbursed loan",
             "cohort": "signup_day_ist",
         },
     }

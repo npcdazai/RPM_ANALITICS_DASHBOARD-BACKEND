@@ -48,16 +48,17 @@ def get_funnel_stages(
         Disbursed tie to the dashboard exactly. A throughput view: a stage can
         exceed the one before it, because a journey that reached NACH yesterday
         can disburse today.
-    cohort: USERS who signed up in the range (v_total_application_report,
-        signup_day_ist) and how far their latest application got. Ties to the
-        ops report; answers "of these sign-ups, how many reached each stage".
+    cohort: JOURNEYS started in the range (journey_workflows.created_at,
+        IST) — the MIS portal's signup — each at the furthest point it
+        reached (step, AF payment, disbursed loan). Answers "of these
+        sign-ups, how many reached each stage".
 
     In both, fresh + repeat always equals the total.
     """
     if mode not in MODES:
         raise HTTPException(400, f"mode must be one of {', '.join(MODES)}")
     d_from, d_to = _parse_range(date_from, date_to)
-    key = f"funnel_stages_v5_{mode}_{d_from or 'all'}_{d_to or 'all'}"   # v5: cohort = furthest journey + AF payments + disbursed loans (02-Dec-2026)
+    key = f"funnel_stages_v6_{mode}_{d_from or 'all'}_{d_to or 'all'}"   # v5: cohort = furthest journey + AF payments + disbursed loans (02-Dec-2026)
     return cached_endpoint(key,
                            lambda: svc.stages(d_from, d_to, mode),
                            heavy=True)
