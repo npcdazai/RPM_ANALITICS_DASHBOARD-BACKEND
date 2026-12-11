@@ -55,6 +55,7 @@ import psycopg2.extras
 from psycopg2.extras import execute_values
 
 from app.core.config import CAMPAIGN_PHONE_PEPPER
+from app.utils.dates import now_ist
 
 logger = logging.getLogger("rpm.campaigns_import")
 
