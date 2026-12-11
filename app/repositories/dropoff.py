@@ -1,5 +1,11 @@
-"""Dropoff — SQL only. See docs/architecture/three-layer-refactor.md §5."""
+"""Dropoff — SQL only. See docs/architecture/three-layer-refactor.md §5.
+
+Optional IST range (N12, 11-Dec-2026): journeys STARTED in [d0, d1]
+(journey_workflows.workflow_started_at — same IST day as created_at on every
+row, and indexed). Step rows follow their journey.
+"""
 from app.core.database import run_query
+from app.repositories import _date_scope as ds
 
 
 _SQL_COMBINED = """
@@ -84,37 +90,52 @@ _SQL_KPI = """
 """
 
 
-def fetch_combined() -> list[dict]:
-    return run_query(_SQL_COMBINED)
+_WF = "journey_workflows"
+_STEPS = "journey_workflow_steps"
+_WF_RANGE = ds.table_range(_WF, "workflow_started_at")
+_STEPS_RANGE = ("SELECT s.* FROM journey_workflow_steps s JOIN journey_workflows w USING (workflow_id) "
+                "WHERE " + ds.RANGE.format(col="w.workflow_started_at"))
 
 
-def fetch_time_analysis_filtered() -> list[dict]:
-    return run_query(_SQL_TIME_ANALYSIS_FILTERED)
+def _run(sql: str, d0=None, d1=None, table: str = _WF) -> list[dict]:
+    """All history when no range; else the same SQL over the journeys started in it."""
+    if d1 is None:
+        return run_query(sql)
+    sub = _STEPS_RANGE if table == _STEPS else _WF_RANGE
+    return run_query(ds.scoped(sql, table, sub), ds.params(d0, d1))
 
 
-def fetch_step_completion_filtered() -> list[dict]:
-    return run_query(_SQL_STEP_COMPLETION_FILTERED)
+def fetch_combined(d0=None, d1=None) -> list[dict]:
+    return _run(_SQL_COMBINED, d0, d1)
 
 
-def fetch_dropoff_steps() -> list[dict]:
-    return run_query(_SQL_DROPOFF_STEPS)
+def fetch_time_analysis_filtered(d0=None, d1=None) -> list[dict]:
+    return _run(_SQL_TIME_ANALYSIS_FILTERED, d0, d1)
 
 
-def fetch_current_steps() -> list[dict]:
-    return run_query(_SQL_CURRENT_STEPS)
+def fetch_step_completion_filtered(d0=None, d1=None) -> list[dict]:
+    return _run(_SQL_STEP_COMPLETION_FILTERED, d0, d1, _STEPS)
 
 
-def fetch_workflow_status() -> list[dict]:
-    return run_query(_SQL_WORKFLOW_STATUS)
+def fetch_dropoff_steps(d0=None, d1=None) -> list[dict]:
+    return _run(_SQL_DROPOFF_STEPS, d0, d1)
 
 
-def fetch_time_analysis() -> list[dict]:
-    return run_query(_SQL_TIME_ANALYSIS)
+def fetch_current_steps(d0=None, d1=None) -> list[dict]:
+    return _run(_SQL_CURRENT_STEPS, d0, d1)
 
 
-def fetch_step_completion() -> list[dict]:
-    return run_query(_SQL_STEP_COMPLETION)
+def fetch_workflow_status(d0=None, d1=None) -> list[dict]:
+    return _run(_SQL_WORKFLOW_STATUS, d0, d1)
 
 
-def fetch_kpi_rows() -> list[dict]:
-    return run_query(_SQL_KPI)
+def fetch_time_analysis(d0=None, d1=None) -> list[dict]:
+    return _run(_SQL_TIME_ANALYSIS, d0, d1)
+
+
+def fetch_step_completion(d0=None, d1=None) -> list[dict]:
+    return _run(_SQL_STEP_COMPLETION, d0, d1, _STEPS)
+
+
+def fetch_kpi_rows(d0=None, d1=None) -> list[dict]:
+    return _run(_SQL_KPI, d0, d1)
