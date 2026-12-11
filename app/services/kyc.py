@@ -9,6 +9,7 @@ descending. Kept as separate code paths so the shape of each payload
 is unchanged.
 """
 from app.repositories import kyc as repo
+from app.utils.dates import parse_range
 from app.utils.serializers import serialize_rows as _serialize
 
 
@@ -57,22 +58,31 @@ def monthly_conversion() -> list[dict]:
     return result
 
 
-def summary() -> dict:
+def summary(date_from: str | None = None, date_to: str | None = None) -> dict:
     """Backs /summary. Calls kpis() service-to-service.
 
     Note: this builds an ASCENDING month-comparison, unlike monthly_conversion
     which builds descending. Shapes are otherwise identical — do not merge.
     """
     k = kpis()
+    if date_from or date_to:      # N12 (11-Dec-2026): totals for the IST range, monthly rows clipped to it
+        d0, d1 = parse_range(date_from, date_to, default_days=30)
+        users, kyc_n = repo.fetch_range_totals(d0, d1)
+        k = {"total_users": users, "total_kyc": kyc_n,
+             "kyc_rate": round(kyc_n / users * 100, 1) if users else 0, "not_started": users - kyc_n,
+             "range": {"from": d0.isoformat(), "to": d1.isoformat()}}
+        m0, m1 = d0.isoformat()[:7], d1.isoformat()[:7]
+    else:
+        m0, m1 = "0000-00", "9999-99"
 
-    kyc_rows = repo.fetch_monthly_kyc()
+    kyc_rows = [r for r in repo.fetch_monthly_kyc() if m0 <= r["month"] <= m1]
 
     signups = repo.fetch_monthly_signups()
     kyc = repo.fetch_monthly_kyc()
 
     signup_map = {r["month"]: r["cnt"] for r in signups}
     kyc_map = {r["month"]: r["cnt"] for r in kyc}
-    all_months = sorted(set(list(signup_map.keys()) + list(kyc_map.keys())))
+    all_months = sorted(m for m in set(list(signup_map.keys()) + list(kyc_map.keys())) if m0 <= m <= m1)
 
     monthly_comparison = []
     for m in all_months:

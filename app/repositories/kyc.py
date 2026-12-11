@@ -50,3 +50,14 @@ def fetch_user_kyc_totals() -> tuple[int, int]:
 def fetch_total_kyc() -> int:
     t = rollups.headline_totals()
     return t["kyc"] if t else run_query(_SQL_TOTAL_KYC)[0]["cnt"]
+
+
+def fetch_range_totals(d0, d1) -> tuple[int, int]:
+    """N12 (11-Dec-2026): (users signed up, KYC profiles created) on IST days [d0, d1]."""
+    r = run_query("""
+        SELECT (SELECT COUNT(*) FROM core_users
+                 WHERE created_at >= %(d0)s::date AND created_at < %(d1)s::date + 1) AS users,
+               (SELECT COUNT(*) FROM kyc_profiles
+                 WHERE created_at >= %(d0)s::date AND created_at < %(d1)s::date + 1) AS kyc""",
+                  {"d0": d0, "d1": d1})[0]
+    return int(r["users"]), int(r["kyc"])

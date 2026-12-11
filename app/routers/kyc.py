@@ -3,7 +3,7 @@
 Every route goes through the shared Redis cache (`kyc_*` keys); previously
 none did.
 """
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 
 from app.core.cache import cached_endpoint
 from app.services import kyc as svc
@@ -12,9 +12,11 @@ router = APIRouter()
 
 
 @router.get("/summary")
-def kyc_summary():
-    """Aggregate summary endpoint for KycPage.jsx."""
-    return cached_endpoint("kyc_summary", svc.summary)
+def kyc_summary(date_from: str | None = Query(None), date_to: str | None = Query(None)):
+    """Aggregate summary endpoint for KycPage.jsx. Optional IST range (N12)."""
+    if date_from or date_to:
+        svc.parse_range(date_from, date_to)
+    return cached_endpoint(f"kyc_summary:{date_from}:{date_to}", lambda: svc.summary(date_from, date_to))
 
 
 @router.get("/kpis")

@@ -148,3 +148,17 @@ def test_signups_summary_range(monkeypatch):
     assert out["range_total"] == 108 and len(out["daily"]) == 9
     assert out["mom_growth"] == 20.0 and out["last_month"] == 300
     assert asked["d0"] == date(2026, 11, 1)
+
+
+def test_kyc_summary_range(monkeypatch):
+    from app.repositories import kyc as krepo
+    from app.services import kyc as ksvc
+    monkeypatch.setattr(ksvc, "kpis", lambda: {"total_users": 1, "total_kyc": 1, "kyc_rate": 100.0, "not_started": 0})
+    monkeypatch.setattr(krepo, "fetch_range_totals", lambda d0, d1: (200, 50))
+    rows = [{"month": "2026-11", "cnt": 10}, {"month": "2026-12", "cnt": 20}]
+    monkeypatch.setattr(krepo, "fetch_monthly_kyc", lambda: rows)
+    monkeypatch.setattr(krepo, "fetch_monthly_signups", lambda: rows)
+    out = ksvc.summary("2026-12-01", "2026-12-09")
+    assert (out["total_users"], out["total_kyc"], out["kyc_rate"]) == (200, 50, 25.0)
+    assert [r["month"] for r in out["monthly_comparison"]] == ["2026-12"]
+    assert ksvc.summary()["total_users"] == 1
