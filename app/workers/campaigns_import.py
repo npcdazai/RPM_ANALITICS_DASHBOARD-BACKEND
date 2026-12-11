@@ -1,5 +1,11 @@
 """WhatsApp campaign import: campaign DB → analytics.* (INTEL_PORT_PLAN.md §0.5).
 
+Source: the MIS portal's read-only partner API when CAMPAIGNS_API_URL +
+CAMPAIGNS_API_TOKEN are set (app/core/campaigns_api.py — no DB access needed,
+phones arrive already hashed), else a direct read-only connection to the
+campaign DB (CAMPAIGNS_DB_*, app/core/campaigns_db.py). Both write exactly the
+same analytics rows.
+
     python -m app.workers.campaigns_import once [--full]
     python -m app.workers.campaigns_import run [--interval 1800]
 
@@ -177,7 +183,12 @@ SELECT c.campaign_id, c.send_date, c.family, c.campaign_name,
 """
 
 
-# ── Import ───────────────────────────────────────────────────────────────────
+# ── Sources ──────────────────────────────────────────────────────────────────
+# run_import reads through a source object: DbSource (campaign DB connection,
+# also the fixture schema) or app.core.campaigns_api.HttpSource (the portal's
+# partner API). Both hand over exactly the same row tuples; phones arrive as
+# phone_hash (DbSource hashes here, the API hashes on the portal with the same
+# pepper and normalisation).
 
 def _src_rows(src, sql, params=None, named=False):
     if named:
@@ -200,12 +211,115 @@ def _source_sync_time(src):
             return None
 
 
+class DbSource:
+    """The campaign DB (or the fixture schema when `fixture`: src is dst)."""
+
+    retryable = False
+
+    def __init__(self, conn, *, fixture: bool = False):
+        self.conn = conn
+        self.fixture = fixture
+
+    def check_pepper(self, local_hash) -> None:
+        return None          # hashing happens here, with the local pepper
+
+    def sync_time(self):
+        return _source_sync_time(self.conn)
+
+    def daily(self) -> list[tuple]:
+        cur = _src_rows(self.conn, DAILY_SQL)
+        rows = cur.fetchall()
+        cur.close()
+        return rows
+
+    def campaign_ids_since(self, send_date_from, contacts_synced_since) -> list:
+        with self.conn.cursor() as cur:
+            cur.execute("SELECT campaign_id FROM campaigns WHERE send_date >= %s "
+                        "OR (%s::timestamptz IS NOT NULL AND contacts_synced_at >= %s::timestamptz)",
+                        (send_date_from, contacts_synced_since, contacts_synced_since))
+            return [r[0] for r in cur.fetchall()]
+
+    def send_date_bounds(self):
+        with self.conn.cursor() as cur:
+            cur.execute("SELECT min(send_date), max(send_date) FROM campaigns")
+            return cur.fetchone()
+
+    def touch_chunks(self, ids):
+        def chunk():
+            cs = _src_rows(self.conn, TOUCHES_SQL, {"ids": ids}, named=not self.fixture)
+            try:
+                while True:
+                    batch = cs.fetchmany(20000)
+                    if not batch:
+                        break
+                    yield [(cid, h, at, pri, fam) for cid, ph, at, pri, fam in batch if (h := phone_hash(ph))]
+            finally:
+                cs.close()
+        return [chunk]
+
+    def _funnel_events(self, d0, d1):
+        params = {"d0": d0.isoformat(), "d1": d1.isoformat()}
+        with self.conn.cursor() as cur:
+            cur.execute("SET LOCAL work_mem = '256MB'") if not self.fixture else None
+            cur.execute(FUNNEL_ROWS_SQL, params)
+            funnel_rows = cur.fetchall()
+            cur.execute(EVENTS_SQL, params)
+            ev = cur.fetchall()
+        erows = [(cid, sd, h, uid, e, at, amt, ld, ft)
+                 for cid, sd, ph, uid, e, at, amt, ld, ft in ev if (h := phone_hash(ph))]
+        return funnel_rows, erows
+
+    def funnel_rows(self, d0, d1):
+        self._fe = self._funnel_events(d0, d1)
+        return self._fe[0]
+
+    def event_chunks(self, d0, d1):
+        erows = self._fe[1] if getattr(self, "_fe", None) else self._funnel_events(d0, d1)[1]
+        return [lambda: iter([erows])]
+
+
+def _copy_chunks(cur, source, chunks, insert) -> int:
+    """Insert every batch of every chunk. With a retryable (HTTP) source a chunk
+    whose stream breaks is rolled back to a savepoint and fetched again."""
+    from app.core.campaigns_api import SourceRetry
+    n = 0
+    for chunk in chunks:
+        attempts = 4 if source.retryable else 1
+        for attempt in range(1, attempts + 1):
+            if source.retryable:
+                cur.execute("SAVEPOINT ci_chunk")
+            k = 0
+            try:
+                for batch in chunk():
+                    if batch:
+                        insert(batch)
+                        k += len(batch)
+            except SourceRetry as e:
+                cur.execute("ROLLBACK TO SAVEPOINT ci_chunk")
+                if attempt == attempts:
+                    raise RuntimeError(f"campaign source kept failing: {e}") from e
+                logger.warning("%s; refetching chunk (attempt %d)", e, attempt + 1)
+                time.sleep(5 * attempt)
+                continue
+            if source.retryable:
+                cur.execute("RELEASE SAVEPOINT ci_chunk")
+            n += k
+            break
+    return n
+
+
+# ── Import ───────────────────────────────────────────────────────────────────
+
 def run_import(src, dst, *, full: bool = False, today: date | None = None) -> dict:
-    """Copy / recompute everything from the campaign DB connection `src` into
+    """Copy / recompute everything from the campaign source `src` into
     analytics.* through the read-write connection `dst` (session time zone
-    Asia/Kolkata). `src` and `dst` may be the same connection (fixture DB)."""
+    Asia/Kolkata). `src` is a campaign-DB connection — possibly the same
+    connection as `dst` (fixture DB) — or a source object (DbSource /
+    app.core.campaigns_api.HttpSource)."""
     from app.workers import rollup as W
 
+    source = src if hasattr(src, "touch_chunks") else DbSource(src, fixture=src is dst)
+    source.check_pepper(phone_hash)
     today = today or datetime.now().date()
     out: dict = {}
     with dst.cursor() as cur:
@@ -218,9 +332,7 @@ def run_import(src, dst, *, full: bool = False, today: date | None = None) -> di
     last_ok = wm[1] if wm else None
 
     # 1. campaign_daily — full copy (small table).
-    cur_s = _src_rows(src, DAILY_SQL)
-    daily = cur_s.fetchall()
-    cur_s.close()
+    daily = source.daily()
     src_ids = [r[0] for r in daily]
     with dst.cursor() as cur:
         cur.execute("DELETE FROM analytics.campaign_daily")
@@ -231,48 +343,36 @@ def run_import(src, dst, *, full: bool = False, today: date | None = None) -> di
     out["campaign_daily"] = len(daily)
 
     # 2. touches — campaigns that are new, recent, or re-downloaded since the last run.
-    with src.cursor() as cur:
-        if full:
-            touch_ids = src_ids
-        else:
-            since = (last_ok - timedelta(hours=CONTACT_RECHECK_HOURS)) if last_ok else None
-            cur.execute("SELECT campaign_id FROM campaigns WHERE send_date >= %s "
-                        "OR (%s::timestamptz IS NOT NULL AND contacts_synced_at >= %s::timestamptz)",
-                        (today - timedelta(days=FROZEN_AFTER + 3), since, since))
-            touch_ids = [r[0] for r in cur.fetchall()]
+    if full:
+        touch_ids = src_ids
+    else:
+        since = (last_ok - timedelta(hours=CONTACT_RECHECK_HOURS)) if last_ok else None
+        touch_ids = source.campaign_ids_since(today - timedelta(days=FROZEN_AFTER + 3), since)
     with dst.cursor() as cur:
         cur.execute("SELECT DISTINCT campaign_id FROM analytics.campaign_touches")
         have = {r[0] for r in cur.fetchall()}
     touch_ids = sorted(set(touch_ids) | (set(src_ids) - have))
     gone = sorted(have - set(src_ids))
-    n_t = 0
     with dst.cursor() as cur:
         cur.execute("CREATE TEMP TABLE IF NOT EXISTS _ci_hash (phone_hash text) ON COMMIT DELETE ROWS")
         cur.execute("WITH d AS (DELETE FROM analytics.campaign_touches WHERE campaign_id = ANY(%s) "
                     "RETURNING phone_hash) INSERT INTO _ci_hash SELECT DISTINCT phone_hash FROM d",
                     (touch_ids + gone,))
-        if touch_ids:
-            cs = _src_rows(src, TOUCHES_SQL, {"ids": touch_ids}, named=src is not dst)
-            while True:
-                batch = cs.fetchmany(20000)
-                if not batch:
-                    break
-                rows = [(h, at, pri, fam, cid) for cid, ph, at, pri, fam in batch if (h := phone_hash(ph))]
-                execute_values(cur, "INSERT INTO analytics.campaign_touches "
-                                    "(phone_hash, touch_at, pri, family, campaign_id) VALUES %s", rows)
-                execute_values(cur, "INSERT INTO _ci_hash (phone_hash) VALUES %s",
-                               [(r[0],) for r in rows])
-                n_t += len(rows)
-            cs.close()
+
+        def put_touches(batch):
+            rows = [(h, at, pri, fam, cid) for cid, h, at, pri, fam in batch]
+            execute_values(cur, "INSERT INTO analytics.campaign_touches "
+                                "(phone_hash, touch_at, pri, family, campaign_id) VALUES %s", rows)
+            execute_values(cur, "INSERT INTO _ci_hash (phone_hash) VALUES %s", [(r[0],) for r in rows])
+
+        n_t = _copy_chunks(cur, source, source.touch_chunks(touch_ids), put_touches) if touch_ids else 0
         # Journeys whose credited family may have changed (old or new touches).
         n_f = W.refresh_campaign_family(cur, "f.phone_hash IN (SELECT phone_hash FROM _ci_hash)")
     dst.commit()
     out.update(campaign_touches=n_t, touch_campaigns=len(touch_ids), facts_family_updated=n_f)
 
     # 3. funnel rows + credited events — recent days, missing days, or everything.
-    with src.cursor() as cur:
-        cur.execute("SELECT min(send_date), max(send_date) FROM campaigns")
-        first, last = cur.fetchone()
+    first, last = source.send_date_bounds()
     n_rows = n_ev = 0
     if first is not None:
         with dst.cursor() as cur:
@@ -283,13 +383,8 @@ def run_import(src, dst, *, full: bool = False, today: date | None = None) -> di
         if missing:
             d0 = min(d0, min(r[1] for r in missing))
         d0 = max(d0, first)
-        params = {"d0": d0.isoformat(), "d1": last.isoformat()}
-        with src.cursor() as cur:
-            cur.execute("SET LOCAL work_mem = '256MB'") if src is not dst else None
-            cur.execute(FUNNEL_ROWS_SQL, params)
-            funnel_rows = cur.fetchall()
-            cur.execute(EVENTS_SQL, params)
-            ev = cur.fetchall()
+        funnel_rows = source.funnel_rows(d0, last)
+        ev_chunks = source.event_chunks(d0, last)
         with dst.cursor() as cur:
             cur.execute("DELETE FROM analytics.campaign_funnel WHERE send_day >= %s OR NOT (campaign_id = ANY(%s))",
                         (d0, src_ids))
@@ -298,16 +393,15 @@ def run_import(src, dst, *, full: bool = False, today: date | None = None) -> di
             execute_values(cur, "INSERT INTO analytics.campaign_funnel (campaign_id, send_day, campaign_name, family, "
                                 "campaign_type, cost, audience, delivered, read, clicked, applications, af_paid, "
                                 "af_amount, disbursed, disbursed_amount, rejected, ord) VALUES %s", funnel_rows)
-            erows = [(cid, sd, h, uid, e, at, amt, ld, ft)
-                     for cid, sd, ph, uid, e, at, amt, ld, ft in ev if (h := phone_hash(ph))]
-            execute_values(cur, "INSERT INTO analytics.campaign_events (campaign_id, send_day, phone_hash, user_id, "
-                                "event, at, amount, lender, first_time) VALUES %s", erows)
+            n_ev = _copy_chunks(cur, source, ev_chunks, lambda b: execute_values(
+                cur, "INSERT INTO analytics.campaign_events (campaign_id, send_day, phone_hash, user_id, "
+                     "event, at, amount, lender, first_time) VALUES %s", b))
         dst.commit()
-        n_rows, n_ev = len(funnel_rows), len(erows)
+        n_rows = len(funnel_rows)
         out["recomputed_from"] = d0.isoformat()
     out.update(campaign_funnel=n_rows, campaign_events=n_ev)
 
-    synced = _source_sync_time(src) or started
+    synced = source.sync_time() or started
     with dst.cursor() as cur:
         W._mark_success(cur, SOURCE, synced, n_rows + n_ev + n_t, backfilled=full)
     dst.commit()
@@ -342,7 +436,7 @@ def run_fixture_import(conn) -> dict:
 # ── CLI ──────────────────────────────────────────────────────────────────────
 
 def _once(full: bool) -> dict:
-    from app.core import campaigns_db
+    from app.core import campaigns_api, campaigns_db
     from app.workers import rollup as W
     dst = W.connect()
     try:
@@ -352,6 +446,8 @@ def _once(full: bool) -> dict:
                 raise W.AlreadyRunning("another campaigns import holds the lock")
         dst.commit()
         try:
+            if campaigns_api.is_configured():      # portal partner API wins over a direct DB connection
+                return run_import(campaigns_api.HttpSource(), dst, full=full)
             with campaigns_db.connection() as src:
                 return run_import(src, dst, full=full)
         except Exception as e:
@@ -379,18 +475,18 @@ def main(argv=None) -> int:
     if a.cmd == "once":
         print(json.dumps(_once(a.full), default=str))
         return 0
-    from app.core import campaigns_db
+    from app.core import campaigns_api, campaigns_db
     idle_logged = False
     try:
         while True:
             t0 = time.monotonic()
-            if not campaigns_db.is_configured():
+            if not (campaigns_api.is_configured() or campaigns_db.is_configured()):
                 # Not an error to repeat every pass: nothing can change until
-                # CAMPAIGNS_DB_* is set and the worker restarted. The watermark
+                # a source is set and the worker restarted. The watermark
                 # keeps the last recorded error for the campaigns page.
                 if not idle_logged:
-                    logger.warning("campaign import idle: CAMPAIGNS_DB_* not set in backend/.env "
-                                   "(set it and restart qm-campaigns to enable)")
+                    logger.warning("campaign import idle: neither CAMPAIGNS_API_URL + CAMPAIGNS_API_TOKEN nor "
+                                   "CAMPAIGNS_DB_* set in backend/.env (set one and restart qm-campaigns to enable)")
                     idle_logged = True
             else:
                 try:
