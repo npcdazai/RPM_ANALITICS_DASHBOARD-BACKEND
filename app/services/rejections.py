@@ -311,14 +311,18 @@ def analysis(date_from, date_to, basis="cohort", lender=None, channel=None, cats
         n = int(r.get("n") or 0)
         categories.append({
             "key": CAT_KEY[c], "cat": c, "n": n, "pct_of_rejected": _pct(n, rejected),
-            "pct_of_signups": _pct(n, signups),
+            # N4: share of the signup cohort rejected in this category (same population as the denominator)
+            "pct_of_signups": _pct(int(den.get(f"cohort_{CAT_KEY[c]}") or 0), signups),
             "af_n": int(r.get("af_n") or 0), "af_amount": _f(r.get("af_amount")) or 0.0,
             "med_hrs": _f(r.get("med_hrs")),
             "customers": int(r.get("customers") or 0), "recovered": int(r.get("recovered") or 0),
         })
     totals = {
         "signups": signups, "submitted": submitted, "rejected": rejected,
-        "rejection_rate": _pct(rejected, signups),
+        # N4 (11-Dec-2026): rejected ÷ signups on the SAME journeys (started in the range), any basis;
+        # with the event basis `rejected` counts rejections dated in the range, so it can differ
+        "rejection_rate": _pct(int(den.get("cohort_rejected") or 0), signups),
+        "cohort_rejected": int(den.get("cohort_rejected") or 0),
         # declines among submitted applications ÷ submitted (never above 100 %)
         "lender_rejection_rate": _pct(den["submitted_declined"], submitted),
         "af_n": int(tot.get("af_n") or 0), "af_amount": _f(tot.get("af_amount")) or 0.0,
@@ -330,12 +334,14 @@ def analysis(date_from, date_to, basis="cohort", lender=None, channel=None, cats
     # ── time series ──────────────────────────────────────────────────────────
     srows = res["series"]
     per: dict[str, dict] = {}
-    empty = {"signups": 0, "submitted": 0, "submitted_declined": 0, **{k: 0 for k in CAT_KEY.values()}}
+    empty = {"signups": 0, "submitted": 0, "submitted_declined": 0, "cohort_rejected": 0,
+             **{k: 0 for k in CAT_KEY.values()}}
     for r in srows:
         p = per.setdefault(r["period"], dict(empty))
         if r["signups"] is not None:
             p["signups"], p["submitted"] = int(r["signups"]), int(r["submitted"] or 0)
             p["submitted_declined"] = int(r["submitted_declined"] or 0)
+            p["cohort_rejected"] = int(r.get("cohort_rejected") or 0)
         if r["cat"]:
             p[CAT_KEY[r["cat"]]] += int(r["n"] or 0)
     series = []
@@ -343,7 +349,7 @@ def analysis(date_from, date_to, basis="cohort", lender=None, channel=None, cats
         p = per.get(period) or dict(empty)
         rej = sum(p[k] for k in CAT_KEY.values())
         series.append({"period": period, **p, "rejected": rej,
-                       "rejection_rate": _pct(rej, p["signups"]),
+                       "rejection_rate": _pct(p["cohort_rejected"], p["signups"]),   # N4: same journeys
                        # declines among submitted ÷ submitted (signup cohort) — never above 100 %
                        "lender_rejection_rate": _pct(p["submitted_declined"], p["submitted"])})
 
@@ -471,7 +477,8 @@ def analysis(date_from, date_to, basis="cohort", lender=None, channel=None, cats
         rej, sg = int(r["rejected"] or 0), int(r["signups"] or 0)
         channels.append({
             "channel": "Direct / untagged" if r["utm_source"] in (None, "", "unknown") else r["utm_source"],
-            "utm_source": r["utm_source"], "signups": sg, "rejected": rej, "rejection_rate": _pct(rej, sg),
+            "utm_source": r["utm_source"], "signups": sg, "rejected": rej,
+            "rejection_rate": _pct(int(r.get("cohort_rejected") or 0), sg),   # N4: same journeys
             "internal": int(r["internal"] or 0), "manual": int(r["manual"] or 0), "lender": int(r["lender"] or 0),
             "af_amount": _f(r["af_amount"]) or 0.0,
         })
