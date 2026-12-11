@@ -74,7 +74,24 @@ DEFAULTS: dict = {
     },
     "costs": {"per_signup": 0.0, "per_af": 0.0, "per_disbursal": 0.0, "overhead_per_month": 0.0,
               "include_whatsapp_cost": True},
+    # 11-Dec-2026 (owner decision): % of each customer charge QuickMoney keeps, per lender AND charge
+    # type, picked by the charge's payment date. Lenders without a row keep 100% with QuickMoney.
+    "charges_share": [
+        {"lender": "FINTREE FINANCE PRIVATE LIMITED", "charge_type": "bounce", "qm_share_pct": 0.0,
+         "effective_from": "2026-01-01"},
+        {"lender": "FINTREE FINANCE PRIVATE LIMITED", "charge_type": "penal", "qm_share_pct": 100.0,
+         "effective_from": "2026-01-01"},
+        {"lender": "RULOANS FINANCIAL SERVICES P LTD", "charge_type": "bounce", "qm_share_pct": 100.0,
+         "effective_from": "2026-01-01"},
+        {"lender": "RULOANS FINANCIAL SERVICES P LTD", "charge_type": "penal", "qm_share_pct": 100.0,
+         "effective_from": "2026-01-01"},
+    ],
 }
+
+# Customer charge types a lender can share differently (lending_loans.charges -> overdue ->
+# bounce_charge / penal_charge).
+CHARGE_TYPES = ("bounce", "penal")
+_DEFAULT_CHARGE_FROM = "2026-01-01"
 
 # Executive Overview's commission formula uses a flat PF rate (the portal uses
 # each loan's actual processing fee). Kept for back-compat only.
@@ -124,13 +141,35 @@ def _upgrade(live: dict) -> dict:
     for row in live.get("lenders") or []:
         row["lender"] = canonical_lender(row.get("lender"))
         row.setdefault("settle_days", 14)
-    for key in ("lender_limits", "charges_share"):
-        for row in live.get(key) or []:
-            row["lender"] = canonical_lender(row.get("lender"))
+    for row in live.get("lender_limits") or []:
+        row["lender"] = canonical_lender(row.get("lender"))
+    if live.get("charges_share") is not None:
+        live["charges_share"] = _upgrade_charges_share(live["charges_share"])
     if isinstance(live.get("gst"), dict):
         for row in live["gst"].get("lenders") or []:
             row["lender"] = canonical_lender(row.get("lender"))
     return live
+
+
+def _upgrade_charges_share(rows) -> list[dict]:
+    """Charges-sharing rows in the per-type shape. A legacy row
+    {lender, lender_share_pct} (one % for every charge) becomes one row per
+    charge type with qm_share_pct = 100 − lender_share_pct, effective from
+    the start. Rows already typed are kept (lender canonicalised)."""
+    out = []
+    for x in rows or []:
+        if not isinstance(x, dict):
+            continue
+        if x.get("charge_type") is None and "lender_share_pct" in x:
+            qm = 100.0 - float(x.get("lender_share_pct") or 0)
+            for t in CHARGE_TYPES:
+                out.append({"lender": canonical_lender(x.get("lender")), "charge_type": t,
+                            "qm_share_pct": qm, "effective_from": x.get("effective_from") or _DEFAULT_CHARGE_FROM})
+            continue
+        y = dict(x)
+        y["lender"] = canonical_lender(y.get("lender"))
+        out.append(y)
+    return out
 
 
 def _derive_backcompat(rules: dict) -> dict:
@@ -278,26 +317,96 @@ def validate(r: dict) -> dict:
                                      "effective_from": x.get("effective_from")}
                                     for x in r["lender_limits"] if x.get("lender")]
         if r.get("charges_share") is not None:
-            cs = []
-            for x in r["charges_share"]:
-                p = float(x.get("lender_share_pct") or 0)
+            cs, seen = [], set()
+            for x in _upgrade_charges_share([x for x in r["charges_share"] if (x or {}).get("lender")]):
+                p = float(x["qm_share_pct"])
                 if not 0 <= p <= 100:
-                    raise ValueError("charges share 0-100%")
-                cs.append({"lender": canonical_lender(x["lender"]), "lender_share_pct": p})
+                    raise ValueError("charges share 0-100% (QuickMoney keeps)")
+                t = str(x.get("charge_type") or "").strip().lower()
+                if t not in CHARGE_TYPES:
+                    raise ValueError("charges share: charge_type must be bounce or penal")
+                ef = str(x.get("effective_from") or _DEFAULT_CHARGE_FROM)[:10]
+                date.fromisoformat(ef)
+                k = (x["lender"], t, ef)
+                if k in seen:
+                    raise ValueError(f"charges share: duplicate row for {x['lender']} {t} from {ef}")
+                seen.add(k)
+                cs.append({"lender": x["lender"], "charge_type": t, "qm_share_pct": p, "effective_from": ef})
             out["charges_share"] = cs
         for m, t in (r.get("targets") or {}).items():
             if len(m) != 7 or m[4] != "-":
                 raise ValueError("target months must be YYYY-MM")
-            out["targets"][m] = {k: float(t[k]) for k in ("disb_amount", "ats", "af_to_disb_pct", "signup_to_af_pct")
-                                 if t.get(k) not in (None, "")}
-            if out["targets"][m] and min(out["targets"][m].values()) <= 0:
+            t = t or {}
+            tt = {k: float(t[k]) for k in ("disb_amount", "ats", "af_to_disb_pct", "signup_to_af_pct")
+                  if t.get(k) not in (None, "")}
+            segs = clean_segments(t.get("segments"))
+            if segs:   # lender × fresh/repeat targets: the overall target is their sum
+                tt.update(segments_overall(segs))
+                tt["segments"] = segs
+            nums = [v for k, v in tt.items() if k != "segments"]
+            if nums and min(nums) <= 0:
                 raise ValueError("targets must be positive")
+            out["targets"][m] = tt
             if t.get("coll_amount") not in (None, "", 0):
                 out["targets"][m]["coll_amount"] = float(t["coll_amount"])
         out["costs"].update({k: (bool(v) if k == "include_whatsapp_cost" else float(v or 0))
                              for k, v in (r.get("costs") or {}).items()})
     except (KeyError, TypeError) as exc:
         raise ValueError(f"malformed rules: missing or invalid {exc}") from exc
+    return out
+
+
+# ── Lender × fresh/repeat targets (11-Dec-2026) ─────────────────────────────
+
+CUSTOMER_TYPES = ("fresh", "repeat")
+SEGMENT_METRICS = ("disb_count", "disb_amount", "af")
+
+
+def clean_segments(segs) -> list[dict]:
+    """Validated month targets per lender × customer type:
+    [{lender, ctype: fresh|repeat, disb_count, disb_amount, af?}]. Blank rows
+    (no lender, or no value at all) are dropped; a segment needs both a
+    disbursal count and amount; AF is optional; values ≥ 0."""
+    out, seen = [], set()
+    for x in segs or []:
+        if not isinstance(x, dict) or not str(x.get("lender") or "").strip():
+            continue
+        vals = {}
+        for k in SEGMENT_METRICS:
+            v = x.get(k)
+            if v in (None, ""):
+                continue
+            v = float(v)
+            if v < 0:
+                raise ValueError("segment targets must be ≥ 0")
+            vals[k] = v
+        if not vals:
+            continue
+        ct = str(x.get("ctype") or "").strip().lower()
+        if ct not in CUSTOMER_TYPES:
+            raise ValueError("segment customer type must be fresh or repeat")
+        lender = canonical_lender(x["lender"])
+        if (lender, ct) in seen:
+            raise ValueError(f"duplicate segment target: {lender} {ct}")
+        seen.add((lender, ct))
+        if not (vals.get("disb_count") and vals.get("disb_amount")) and (vals.get("disb_count") or vals.get("disb_amount")):
+            raise ValueError(f"segment {lender} {ct}: give both disbursal count and amount")
+        out.append({"lender": lender, "ctype": ct, **vals})
+    return out
+
+
+def segments_overall(segs: list[dict]) -> dict:
+    """The month's overall inputs implied by its segment targets: amount =
+    Σ amount, ATS = Σ amount ÷ Σ count, and — when every segment has an AF
+    target — AF→disb % = Σ count ÷ Σ AF, so the overall chain (daily AF,
+    signups) adds up to the segments too."""
+    cnt = sum(x.get("disb_count") or 0 for x in segs)
+    amt = sum(x.get("disb_amount") or 0 for x in segs)
+    if cnt <= 0 or amt <= 0:
+        raise ValueError("segment targets need a disbursal count and amount")
+    out = {"disb_amount": amt, "ats": amt / cnt}
+    if all((x.get("af") or 0) > 0 for x in segs):
+        out["af_to_disb_pct"] = 100.0 * cnt / sum(x["af"] for x in segs)
     return out
 
 
@@ -379,6 +488,26 @@ def lender_client_share(lender: str, on_date: date | None = None) -> float:
         return float(best[1]["client_share_pct"]) / 100.0
     except (KeyError, TypeError, ValueError):
         return 0.0
+
+
+def charges_qm_share(rules: dict, lender: str | None, charge_type: str, on_date: date | None = None) -> float:
+    """Fraction of a customer charge of `charge_type` ('bounce' | 'penal')
+    QuickMoney keeps for `lender`: the charges_share row with the latest
+    effective_from on or before `on_date` (the payment date). No row for the
+    lender / type (e.g. a new lender) = 1.0 (100% QuickMoney)."""
+    best: tuple[date, float] | None = None
+    for row in (rules or {}).get("charges_share") or []:
+        if row.get("charge_type") != charge_type or not lender or not _matches(lender, row.get("lender", "")):
+            continue
+        try:
+            ef = date.fromisoformat(str(row.get("effective_from") or _DEFAULT_CHARGE_FROM)[:10])
+        except ValueError:
+            ef = date.min
+        if on_date is not None and ef > on_date:
+            continue
+        if best is None or ef >= best[0]:
+            best = (ef, float(row.get("qm_share_pct") or 0) / 100.0)
+    return 1.0 if best is None else best[1]
 
 
 def qm_commission(loan_amount: float, lender: str, on_date: date | None = None) -> float:

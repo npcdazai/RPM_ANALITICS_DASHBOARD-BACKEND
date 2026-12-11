@@ -194,43 +194,115 @@ def _daily(f: dict, rules: dict) -> list[dict]:
     return out
 
 
-def _charges(f: dict, rules: dict):
-    """Charges = paid above the scheduled repayment, credited on the payment that
-    crossed it (metrics.py:1627-1644)."""
-    L = B.loans(f, int(rules.get("npa_days") or 90))
+def charge_split(loan_ids: list[str]) -> dict[str, tuple[float, float]]:
+    """{loan_id: (bounce, penal)} charges the lender APPLIED to each loan
+    (lending_loans.charges -> overdue -> bounce_charge / penal_charge, the same
+    object whose total_charges feeds `charges_applied`). Only loans with a
+    charge are returned."""
+    if not loan_ids:
+        return {}
+    try:
+        rows = run_query("""
+            SELECT loan_id,
+                   COALESCE(NULLIF((charges -> 'overdue') ->> 'bounce_charge', '')::numeric, 0)::float8 AS bounce,
+                   COALESCE(NULLIF((charges -> 'overdue') ->> 'penal_charge', '')::numeric, 0)::float8 AS penal
+            FROM lending_loans
+            WHERE loan_id = ANY(%(ids)s::bpchar[]) AND jsonb_typeof(charges -> 'overdue') = 'object'""",
+                         {"ids": list(loan_ids)})
+    except Exception:  # noqa: BLE001 — no split available: charges_applied is treated as penal
+        return {}
+    return {(r["loan_id"] or "").strip(): (float(r["bounce"] or 0), float(r["penal"] or 0)) for r in rows}
+
+
+def charge_events(L: list[dict], rep: list[dict], split: dict, d0: str, d1: str) -> list[dict]:
+    """Charges collected per payment, split bounce / penal (11-Dec-2026).
+
+    A payment's charge = the part of it above the scheduled repayment, credited
+    on the payment that crossed it (metrics.py:1627-1644). Only up to the
+    charges the lender actually APPLIED to the loan (bounce + penal) is a
+    charge; anything paid above that is `excess` (an overpayment or a
+    repayment booked twice — e.g. once from `transactions`, once from
+    `loans.repayment_history`) and is not revenue. Which charge a rupee pays
+    is not recorded, so the classified amount is split pro rata to the
+    applied bounce : penal amounts. A loan with a total but no split (no
+    `bounce_charge` / `penal_charge`) counts as penal."""
     byid = {x["loan_id"]: x for x in L}
-    rep = B.payments(list(byid))
-    prev: dict = {}
-    ch = []
+    prev_over: dict = {}
+    prev_cls: dict = {}
+    out = []
     for p in rep:                                   # paid_at order; per-loan order = cum order
-        x = byid[p["loan_id"]]
-        if x["repay_amount"] is None:
+        x = byid.get(p["loan_id"])
+        if x is None or x["repay_amount"] is None:
             continue
+        b, pe = split.get(p["loan_id"], (0.0, float(x.get("charges_applied") or 0)))
+        applied = b + pe
         over = max(p["cum"] - x["repay_amount"], 0.0)
-        charge = over - prev.get(p["loan_id"], 0.0)
-        prev[p["loan_id"]] = over
-        if B.in_range(p["paid_at"], f["d0"], f["d1"]) and charge > 0:
-            ch.append({"loan_id": p["loan_id"], "lender": x["lender"], "charge": charge})
-    cs = {x["lender"]: x for x in (rules.get("charges_share") or [])}
+        cls = min(over, applied)
+        d_over = over - prev_over.get(p["loan_id"], 0.0)
+        d_cls = cls - prev_cls.get(p["loan_id"], 0.0)
+        prev_over[p["loan_id"]], prev_cls[p["loan_id"]] = over, cls
+        if B.in_range(p["paid_at"], d0, d1) and d_over > 0:
+            out.append({"loan_id": p["loan_id"], "lender": x["lender"], "paid_at": p["paid_at"],
+                        "over": d_over, "charge": d_cls,
+                        "bounce": d_cls * b / applied if applied else 0.0,
+                        "penal": d_cls * pe / applied if applied else 0.0,
+                        "excess": d_over - d_cls})
+    return out
+
+
+_CH_KEYS = ("over", "excess", "collected", "bounce", "penal", "lender_bounce", "lender_penal", "lender",
+            "qm_bounce", "qm_penal", "qm_gross", "qm_gst", "qm_rev")
+
+
+def charges_table(ev: list[dict], rules: dict):
+    """Per lender: gross bounce / penal, lender share and QuickMoney share
+    (Commercial rules → charges_share, by charge type, picked on the payment
+    date), QuickMoney's GST-inclusive share split into GST and revenue."""
     gst_k = 1 + float((rules.get("gst") or {}).get("rate_pct", 18)) / 100
-    rows, tot = [], {"collected": 0.0, "lender": 0.0, "qm_gross": 0.0, "qm_gst": 0.0, "qm_rev": 0.0}
-    for ln in sorted({c["lender"] for c in ch if c["lender"] is not None}):
-        g = [c for c in ch if c["lender"] == ln]
-        sh = float(cs.get(ln, {}).get("lender_share_pct", 0)) / 100
-        coll = float(sum(c["charge"] for c in g))
-        qm_g = coll * (1 - sh)
-        r = {"name": I.lender_name(ln), "loans": len({c["loan_id"] for c in g}), "collected": coll,
-             "lender_share_pct": sh * 100, "lender": coll * sh, "qm_gross": qm_g, "qm_gst": qm_g - qm_g / gst_k,
-             "qm_rev": qm_g / gst_k}
+    rows, tot = [], {k: 0.0 for k in _CH_KEYS}
+    for ln in sorted({c["lender"] for c in ev if c["lender"] is not None}):
+        g = [c for c in ev if c["lender"] == ln]
+        r = {k: 0.0 for k in _CH_KEYS}
+        for c in g:
+            day = c["paid_at"].date() if hasattr(c["paid_at"], "date") else None
+            qb = R.charges_qm_share(rules, ln, "bounce", day)
+            qp = R.charges_qm_share(rules, ln, "penal", day)
+            r["over"] += c["over"]
+            r["excess"] += c["excess"]
+            r["bounce"] += c["bounce"]
+            r["penal"] += c["penal"]
+            r["qm_bounce"] += c["bounce"] * qb
+            r["qm_penal"] += c["penal"] * qp
+        r["collected"] = r["bounce"] + r["penal"]
+        r["lender_bounce"] = r["bounce"] - r["qm_bounce"]
+        r["lender_penal"] = r["penal"] - r["qm_penal"]
+        r["lender"] = r["lender_bounce"] + r["lender_penal"]
+        r["qm_gross"] = r["qm_bounce"] + r["qm_penal"]
+        r["qm_rev"] = r["qm_gross"] / gst_k
+        r["qm_gst"] = r["qm_gross"] - r["qm_rev"]
+        r.update(name=I.lender_name(ln), loans=len({c["loan_id"] for c in g if c["charge"] > 0}),
+                 bounce_qm_pct=R.charges_qm_share(rules, ln, "bounce") * 100,   # current rule (latest row)
+                 penal_qm_pct=R.charges_qm_share(rules, ln, "penal") * 100)
         rows.append(r)
-        for k in tot:
+        for k in _CH_KEYS:
             tot[k] += r[k]
-    return ch, rows, tot
+    return rows, tot
+
+
+def _charges(f: dict, rules: dict):
+    """Charges collected in the range, split bounce / penal and shared with the
+    lender per Commercial rules (see charge_events / charges_table)."""
+    L = B.loans(f, int(rules.get("npa_days") or 90))
+    rep = B.payments([x["loan_id"] for x in L])
+    with_charges = [x["loan_id"] for x in L if float(x.get("charges_applied") or 0) > 0]
+    ev = charge_events(L, rep, charge_split(with_charges), f["d0"], f["d1"])
+    rows, tot = charges_table(ev, rules)
+    return [c for c in ev if c["charge"] > 0], rows, tot, ev
 
 
 # ── page ─────────────────────────────────────────────────────────────────────
 
-def needs(rules, ex_tot, ch) -> list[dict]:
+def needs(rules, ex_tot, ch, excess: float = 0.0) -> list[dict]:
     n = []
     if not I.campaign_import_ok():   # 01-Dec-2026 (validation F4)
         n.append(I.need("WhatsApp campaign cost NOT loaded",
@@ -242,10 +314,23 @@ def needs(rules, ex_tot, ch) -> list[dict]:
                         "add expenses with the form below, or per-unit costs / monthly overhead on Commercial rules"))
     if not rules.get("charges_share"):
         n.append(I.need("Charges sharing with lenders", "charges are treated as 100% QuickMoney's",
-                        "set each lender's share of bounce / late charges on Commercial rules"))
+                        "set each lender's QuickMoney % of bounce and of penal charges on Commercial rules"))
     if not ch:
-        n.append(I.need("Charges data", "no customer has paid a charge yet (first EMIs fall due mid-October)",
+        n.append(I.need("Charges data", "no customer has paid a charge in this period",
                         "nothing to do — fills in automatically"))
+    else:
+        n.append(I.need("Which charge a payment settles (bounce vs penal)",
+                        "the data records the bounce and penal charges APPLIED to a loan (lending_loans.charges → "
+                        "overdue → bounce_charge / penal_charge) but not which of them a customer payment paid, so the "
+                        "charges collected are split pro rata to the applied bounce : penal amounts",
+                        "ask the lenders / tech for a per-payment charge allocation (or a charges ledger) to replace "
+                        "the pro-rata split"))
+    if excess and excess > 0:
+        n.append(I.need("Paid above repayment + charges applied",
+                        f"{inr(excess)} was paid above the scheduled repayment AND above the charges applied — mostly "
+                        "repayments booked twice (transactions + loans.repayment_history) or overpayments; it is "
+                        "shown but NOT counted as charges revenue",
+                        "tech: de-duplicate repayment bookings; finance: confirm refunds of genuine overpayments"))
     return n
 
 
@@ -256,7 +341,7 @@ def page(f: dict) -> dict:
     prices = af_prices(f, rules)
     price_txt = " / ".join(_fee(p_) for p_, _ in prices) or "the fee"
     G, glr, taxable_int, rate = gst_revenue(f, rules)
-    ch, ch_rows, ch_tot = _charges(f, rules)
+    ch, ch_rows, ch_tot, _ev = _charges(f, rules)
     ex = exp_repo.expenses(f["d0"], f["d1"])
     ex_tot = float(sum(e["amount"] for e in ex)) if ex else 0.0
 
@@ -280,8 +365,12 @@ def page(f: dict) -> dict:
         L("   − GST 18% on interest commission" if taxable_int else "   − GST on interest (exempt — only if verified)", -G["int_gst"]),
         L("   = Net revenue — Interest commission", G["int_rev"], "sub"),
         # wrapper (metrics.py:1652-1656): charges, inserted before the total
-        L("Charges collected from customers (bounce / late / penal)", ch_tot["collected"], "info"),
-        L("Charges — QuickMoney share incl. GST (after lender share per Commercial rules)", ch_tot["qm_gross"]),
+        L("Charges collected from customers (bounce + penal, up to the charges applied)", ch_tot["collected"], "info"),
+        L(f"   − Lender's share of charges (bounce {inr(ch_tot['lender_bounce'])} · penal "
+          f"{inr(ch_tot['lender_penal'])}; collected bounce {inr(ch_tot['bounce'])} · penal {inr(ch_tot['penal'])})",
+          -ch_tot["lender"], "info"),
+        L("Charges — QuickMoney share incl. GST (after lender share per Commercial rules, by charge type)",
+          ch_tot["qm_gross"]),
         L("   − GST 18% on charges", -ch_tot["qm_gst"]),
         L("   = Net revenue — Charges", ch_tot["qm_rev"], "sub"),
         L("= TOTAL NET REVENUE (excl. GST)", (G["net_rev"] or 0) + ch_tot["qm_rev"], "total"),
@@ -294,7 +383,9 @@ def page(f: dict) -> dict:
         L("− Overhead (rules)", -a["overhead"]),
         L("= OPERATING RESULT (illustrative)", (contribution - a["overhead"] or 0) + delta, "total"),
         L("GST", None, "head"),
-        L("Output GST 18% payable by QuickMoney (AF + PF + interest)", (G["gst"] or 0) + ch_tot["qm_gst"], "total"),
+        L("Output GST 18% payable by QuickMoney (AF + PF + interest + charges)", (G["gst"] or 0) + ch_tot["qm_gst"], "total"),
+        L("Not QuickMoney income: paid above repayment + charges applied (overpayment / double booking)",
+          ch_tot["excess"], "info"),
         L("Not QuickMoney income: lender principal disbursed", G["loan_amt"], "info"),
     ]
     kpis = [
@@ -305,9 +396,10 @@ def page(f: dict) -> dict:
         kpi("Net revenue — Interest", G["int_rev"], "inr",
             f"share {inr(G['int_gross'])} − GST {inr(G['int_gst'])}" + ("" if taxable_int else " (exempt: verify)")),
         kpi(f"GST {rate:g}% payable", G["gst"] + ch_tot["qm_gst"], "inr",
-            f"AF {inr(G['af_gst'])} · PF {inr(G['pf_gst'])} · interest {inr(G['int_gst'])}"),
+            f"AF {inr(G['af_gst'])} · PF {inr(G['pf_gst'])} · interest {inr(G['int_gst'])} · charges {inr(ch_tot['qm_gst'])}"),
         kpi("Net revenue — Charges", ch_tot["qm_rev"], "inr",
-            f"collected {inr(ch_tot['collected'])} · lender share {inr(ch_tot['lender'])} · GST {inr(ch_tot['qm_gst'])}"),
+            f"collected {inr(ch_tot['collected'])} (bounce {inr(ch_tot['bounce'])} · penal {inr(ch_tot['penal'])}) · "
+            f"lender share {inr(ch_tot['lender'])} · GST {inr(ch_tot['qm_gst'])}"),
         kpi("Total net revenue", G["net_rev"] + ch_tot["qm_rev"], "inr", f"gross incl. GST {inr(G['gross'])}", group="Result"),
         kpi("Partner AF share", a["partner_share"], "inr",
             f"{a['eligible_af']:,} eligible AF × channel share % of AF the customer paid ({price_txt})"),
@@ -338,14 +430,23 @@ def page(f: dict) -> dict:
                       f"GST = amount − revenue. One table per fee price paid in this period."))
           for fee, n in prices],
         table("Charges collected from customers",
-              [col("name", "Lender", "text"), col("loans", "Loans"), col("collected", "Charges collected ₹", "inr"),
-               col("lender_share_pct", "Lender share %", "pct"), col("lender", "Lender's share ₹", "inr"),
-               col("qm_gross", "QM share incl. GST ₹", "inr"), col("qm_gst", "GST ₹", "inr"),
-               col("qm_rev", "QM net revenue ₹", "inr")], ch_rows,
-              total=clean([{"name": "Total", "loans": len({c["loan_id"] for c in ch}), **ch_tot}])[0],
+              [col("name", "Lender", "text"), col("loans", "Loans"),
+               col("bounce", "Bounce collected ₹", "inr"), col("penal", "Penal collected ₹", "inr"),
+               col("collected", "Charges gross ₹", "inr"),
+               col("bounce_qm_pct", "QM keeps — bounce %", "pct"), col("penal_qm_pct", "QM keeps — penal %", "pct"),
+               col("lender_bounce", "Lender share — bounce ₹", "inr"), col("lender_penal", "Lender share — penal ₹", "inr"),
+               col("lender", "Lender share ₹", "inr"), col("qm_gross", "QM share incl. GST ₹", "inr"),
+               col("qm_gst", "GST ₹", "inr"), col("qm_rev", "QM net revenue ₹", "inr"),
+               col("excess", "Paid above charges applied ₹ (not revenue)", "inr")], ch_rows,
+              total=clean([{"name": "Total", "loans": len({c["loan_id"] for c in ch}),
+                            **{k: v for k, v in ch_tot.items()}}])[0],
               empty="No charges collected in this period (no customer has paid more than the scheduled repayment yet).",
-              note="Charges = amount a customer paid above the scheduled repayment (bounce / late / penal). Split with the "
-                   "lender per 'Charges sharing' in Commercial rules; QuickMoney's share is GST-inclusive."),
+              note="Charges = the part of a customer's payments above the scheduled repayment, up to the bounce + penal "
+                   "charges the lender applied to the loan (lending_loans.charges → overdue). Bounce vs penal: split pro "
+                   "rata to the applied amounts (the data does not say which charge a payment settled). Shared with the "
+                   "lender per 'Charges sharing' in Commercial rules — per lender and charge type, by payment date; the "
+                   "% columns show the current rule. QuickMoney's share is GST-inclusive. Anything paid above repayment "
+                   "+ charges applied (overpayments, repayments booked twice) is shown separately and is not revenue."),
         table("GST & net revenue by lender",
               [col("lender", "Lender", "text"), col("af_mode", "AF flow", "text"), col("af_n", "AF payments"),
                col("af_customer", "AF paid by customers ₹", "inr"), col("af_gross", "AF invoice ₹", "inr"),
@@ -372,4 +473,4 @@ def page(f: dict) -> dict:
                       empty="No manual expenses in this period. Add salaries, rent, tools, marketing etc. with the form above.",
                       expenses=True),
     ]
-    return {"kpis": kpis, "sections": sections, "needs": needs(rules, ex_tot, ch)}
+    return {"kpis": kpis, "sections": sections, "needs": needs(rules, ex_tot, ch, ch_tot["excess"])}
