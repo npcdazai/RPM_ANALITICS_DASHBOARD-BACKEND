@@ -199,6 +199,11 @@ _SQL_READY_FOR_DISBURSEMENT = """
           AND w.overall_status = 'in_progress'
           AND EXISTS (SELECT 1 FROM lending_loans l
                       WHERE l.application_id = w.application_id)
+          -- E2 (11-Dec-2026): not yet disbursed (status rule); 25 in-progress journeys already had
+          -- an active loan and were counted as "ready". Replica 11-Dec: 221 -> 196 (all loans ready_for_disbursement).
+          AND NOT EXISTS (SELECT 1 FROM lending_loans l
+                          WHERE l.application_id = w.application_id
+                            AND l.status IN ('active', 'closed', 'overdue', 'cancelled'))
     )
     SELECT COUNT(*) AS cnt, COALESCE(SUM(x.amt), 0) AS amt
     FROM wf
