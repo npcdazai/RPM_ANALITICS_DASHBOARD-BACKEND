@@ -60,6 +60,8 @@ def _filters_for(page: str, request: Request, principal: UserPrincipal) -> dict:
         raise HTTPException(403, f"missing_permission: requires {perm!r}")
     f = resolve_filters(request, mod.PAGE_EXTRAS[page],
                         getattr(mod, "PAGE_MAX_DAYS", {}).get(page, 400))
+    if page == "api":      # I3: clamped like the page (last 31 days), not refused
+        f = mod.clamp_range(f, mod.API_MAX_DAYS)
     require_ready(*(("journey_facts", "loan_book") if page in _BOOK_PAGES else ("journey_facts",)))
     return _prepare(mod, page, f, principal)
 
