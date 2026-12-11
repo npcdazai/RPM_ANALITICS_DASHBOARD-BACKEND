@@ -176,9 +176,109 @@ def effective_target(rules: dict, month: str) -> tuple[dict | None, str | None]:
     earlier = [m for m in done if m < month]
     src = earlier[-1] if earlier else done[0]
     t = {k: targets[src][k] for k in _INPUT_KEYS}
+    if targets[src].get("segments"):
+        t["segments"] = [dict(x) for x in targets[src]["segments"]]
     if own.get("coll_amount"):
         t["coll_amount"] = own["coll_amount"]
     return t, src
+
+
+# ── Lender × fresh/repeat targets (11-Dec-2026) ──────────────────────────────
+
+def _segment_actuals(f: dict, start: date, last: date, today: date) -> dict:
+    """{(lender, 'fresh'|'repeat'): {cnt, amt, af, cnt_full, amt_full, af_full}}
+    for the month to date. Fresh / repeat = the overview's split: a disbursal
+    is repeat when the customer had an earlier disbursed loan (repeat_loan,
+    loan_seq > 1); an AF payment is repeat when the customer had a disbursed
+    loan before paying it (repeat_af). `*_full` = completed days only
+    (before today), for pace / run rate."""
+    b = I.Binder({"d0": start.isoformat(), "d1": last.isoformat(), "today": today.isoformat()})
+    rows = run_query(f"""
+        SELECT 'd' AS k, f.lender, COALESCE(f.repeat_loan, FALSE) AS rep,
+               (f.disbursed_at < %(today)s::date) AS full_day,
+               COUNT(*) AS n, COALESCE(SUM(f.principal_amount), 0) AS amt
+        FROM {I.FACTS} f
+        WHERE {I.filters_sql(f, b)} AND f.disbursed AND {I.in_range('f.disbursed_at')}
+        GROUP BY 2, 3, 4
+        UNION ALL
+        SELECT 'a', f.lender, COALESCE(f.repeat_af, FALSE), (f.af_at < %(today)s::date), COUNT(*), 0
+        FROM {I.FACTS} f
+        WHERE {I.filters_sql(f, b)} AND f.af_paid AND {I.in_range('f.af_at')}
+        GROUP BY 2, 3, 4""", b.params)
+    out: dict = {}
+    for r_ in rows:
+        o = out.setdefault((r_["lender"], "repeat" if r_["rep"] else "fresh"),
+                           {"cnt": 0, "amt": 0.0, "af": 0, "cnt_full": 0, "amt_full": 0.0, "af_full": 0})
+        n, amt = int(r_["n"]), float(r_["amt"] or 0)
+        if r_["k"] == "d":
+            o["cnt"] += n
+            o["amt"] += amt
+            if r_["full_day"]:
+                o["cnt_full"] += n
+                o["amt_full"] += amt
+        else:
+            o["af"] += n
+            if r_["full_day"]:
+                o["af_full"] += n
+    return out
+
+
+def _seg_metrics(row: dict, tgt: dict, act: dict, dim: int, nfull: int, rem_days: int) -> dict:
+    """target / actual / achieved % / vs pace % / needed per remaining day /
+    projected month end, per metric (same formulas as the overall table:
+    pace and run rate on completed days, need = (target − completed) ÷
+    remaining days incl. today)."""
+    r = I.r
+    for key, a_key in (("cnt", "disb_count"), ("amt", "disb_amount"), ("af", "af")):
+        t = tgt.get(a_key)
+        a, a_full = act[key], act[f"{key}_full"]
+        row[f"t_{key}"] = t
+        row[f"a_{key}"] = a
+        row[f"ach_{key}"] = r(a, t) if t else None
+        row[f"pace_{key}"] = r(a_full, t / dim * nfull) if t and nfull else None
+        row[f"need_{key}"] = (max(0.0, t - a_full) / rem_days) if t is not None and rem_days else None
+        row[f"proj_{key}"] = (a_full + a_full / nfull * (dim - nfull)) if nfull else None
+    return row
+
+
+def segment_table(f: dict, t: dict, start: date, last: date, today: date, dim: int, nfull: int,
+                  rem_days: int) -> tuple[list[dict], dict]:
+    """Rows per lender × customer type (targets ∪ actuals) and the total row.
+    The total's targets / actuals / needed / projected are the SUM of the rows
+    (a lender × type with actuals but no target is listed so the parts add
+    up to the month's actuals); its % columns are recomputed from the sums."""
+    segs = t.get("segments") or []
+    act = _segment_actuals(f, start, last, today)
+    tg = {(R.canonical_lender(x["lender"]), x["ctype"]): x for x in segs}
+    zero = {"cnt": 0, "amt": 0.0, "af": 0, "cnt_full": 0, "amt_full": 0.0, "af_full": 0}
+    keys = sorted(set(tg) | set(act), key=lambda k: (k[0] is None, str(k[0]), k[1]))
+    rows = []
+    for k in keys:
+        row = {"lender": I.lender_name(k[0]), "ctype": k[1].capitalize(), "has_target": k in tg}
+        rows.append(_seg_metrics(row, tg.get(k, {}), act.get(k, zero), dim, nfull, rem_days))
+    tot = {"lender": "Total", "ctype": "", "total": True}
+    for key in ("cnt", "amt", "af"):
+        for pre in ("t_", "a_", "need_", "proj_"):
+            vals = [x[pre + key] for x in rows if x[pre + key] is not None]
+            tot[pre + key] = sum(vals) if vals else None
+        full = sum(act.get(k, zero)[f"{key}_full"] for k in keys)
+        tt = tot["t_" + key]
+        tot["ach_" + key] = I.r(tot["a_" + key], tt) if tt else None
+        tot["pace_" + key] = I.r(full, tt / dim * nfull) if tt and nfull else None
+    return rows, tot
+
+
+SEGMENT_COLS = [("lender", "Lender", "text"), ("ctype", "Customer", "text"),
+                ("t_cnt", "Target disb."), ("a_cnt", "MTD disb."), ("ach_cnt", "Ach %", "pct"),
+                ("pace_cnt", "vs pace %", "pct"), ("need_cnt", "Needed / day", "auto"), ("proj_cnt", "Projected"),
+                ("t_amt", "Target ₹", "inr"), ("a_amt", "MTD ₹", "inr"), ("ach_amt", "Ach %", "pct"),
+                ("pace_amt", "vs pace %", "pct"), ("need_amt", "Needed ₹ / day", "inr"), ("proj_amt", "Projected ₹", "inr"),
+                ("t_af", "Target AF"), ("a_af", "MTD AF"), ("ach_af", "Ach %", "pct"), ("pace_af", "vs pace %", "pct"),
+                ("need_af", "Needed AF / day", "auto"), ("proj_af", "Projected AF")]
+
+
+def default_note_seg(default_from: str | None) -> str:
+    return " (default target — not saved for this month)" if default_from else ""
 
 
 def page(f: dict) -> dict:
@@ -301,6 +401,18 @@ def page(f: dict) -> dict:
         by_c.append({"name": g["k"], "disb": int(g["disb"]), "amt": amt, "share": r(amt, A["amt"]),
                      "ats": float(g["ats"]) if g["ats"] is not None else None})
 
+    seg_section = None
+    if t.get("segments"):
+        seg_rows, seg_tot = segment_table(f, t, start, last, today, dim, len(full), rem_days)
+        seg_section = I.table(
+            f"Lender × fresh / repeat — {m_label} target vs actual{default_note_seg(default_from)}",
+            [col(*c) for c in SEGMENT_COLS], seg_rows, total=I.clean([seg_tot])[0],
+            note="Fresh / repeat = the overview's split: a disbursal is repeat when the customer already had a "
+                 "disbursed loan (loan sequence > 1); an AF payment is repeat when the customer had a disbursed loan "
+                 "before paying it. Rows without a target show actuals only, so the parts add up to the month's "
+                 "actuals. Totals = sum of the rows (needed / day = sum of each row's shortfall); the overall target "
+                 "above = the sum of these targets. Pace and projection use completed days (today is still running).")
+
     # The chart is built before the day-wise override, exactly like the portal
     # (its base page draws it; the wrapper only edits the daily table afterwards).
     chart = [{"day": x["date"][4:], "target": x["t_cum_amt"] / 1e5,
@@ -358,6 +470,7 @@ def page(f: dict) -> dict:
     default_note = f" (default: {d_label}'s target — not saved for {m_label})" if default_from else ""
     return {
         "month": month, "has_target": True, "target_inputs": t, "plan": T,
+        "target_segments": t.get("segments") or [],
         "target_default": ({"from": default_from, "label": d_label} if default_from else None),
         "kpis": [
             _kpi("MTD disbursed", A["amt"], "inr",
@@ -383,6 +496,7 @@ def page(f: dict) -> dict:
             {"type": "lines", "title": "Cumulative disbursal ₹ (lakh): actual vs target", "x": "day",   # metrics.py:1378
              "series": [["target", "Target (cumulative)"], ["actual", "Actual (cumulative)"]], "rows": I.clean(chart)},
             {**I.table("Daily — target vs actual", daily_cols, [], ach=True, note=daily_note), "rows": days},
+            *([seg_section] if seg_section else []),
             I.table("MTD by lender — " + " | ".join(x["name"] for x in by_l),
                     [col("name", "Lender", "text"), col("af", "AF paid"), col("disb", "Disbursed"),
                      col("af_disb", "AF→disb. %", "pct"), col("amt", "Amount ₹", "inr"),

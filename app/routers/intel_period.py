@@ -169,7 +169,7 @@ def target_inputs(request: Request, payload: dict = Body(...),
     """Save the month's target inputs into the commercial rules
     (targets[month] = {disb_amount, ats, af_to_disb_pct, signup_to_af_pct, coll_amount}).
     Body: {"month": "YYYY-MM", "disb_amount": …, "ats": …, "af_to_disb_pct": …,
-    "signup_to_af_pct": …, "coll_amount": …, "note": "…"}.
+    "signup_to_af_pct": …, "coll_amount": …, "segments": [...]?, "note": "…"}.
 
     Same payload the portal's "Save target" posts (intel.html:326-327): all
     four inputs always sent, a blank one as 0 (JS `+''`), so a partial target
@@ -183,10 +183,22 @@ def target_inputs(request: Request, payload: dict = Body(...),
 
     t = {k: _v(k) for k in ("disb_amount", "ats", "af_to_disb_pct", "signup_to_af_pct")}
     t["coll_amount"] = _v("coll_amount") or 0
+    # 11-Dec-2026: optional lender × fresh/repeat targets [{lender, ctype, disb_count, disb_amount, af}];
+    # when present the overall amount / ATS (and AF→disb % if every segment has AF) are their sum.
+    # Not sent (older client) = keep the month's saved segments; [] = remove them.
+    segs = payload.get("segments")
+    if segs is None:
+        segs = ((R.current().get("targets") or {}).get(m) or {}).get("segments")
+    if segs:
+        if not isinstance(segs, list):
+            raise HTTPException(400, "invalid target: segments must be a list")
+        t["segments"] = segs
     try:
         clean = R.update({"targets": {m: t}}, who=principal.username,
                          note=(payload.get("note") or f"target {m}")[:200])
     except ValueError as e:
         raise HTTPException(400, f"invalid target: {e}")
-    audit.write("intel.targets.inputs", "ok", request=request, actor=principal, metadata={"month": m, **t})
+    audit.write("intel.targets.inputs", "ok", request=request, actor=principal,
+                metadata={"month": m, **{k: v for k, v in t.items() if k != "segments"},
+                          "segments": len(t.get("segments") or [])})
     return {"ok": True, "month": m, "target": clean["targets"].get(m), "rules_version": R.version()}
