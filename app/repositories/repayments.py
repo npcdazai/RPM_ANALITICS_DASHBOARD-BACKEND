@@ -6,6 +6,7 @@ disbursements.py.
 """
 from app.core.database import run_query
 from app.repositories import rollups
+from app.repositories import _lender_buckets as LB
 
 
 def _rollup_or_live(rows, sql: str):
@@ -94,68 +95,56 @@ def fetch_ticket_buckets() -> list[dict]:
     return run_query(_SQL_TICKET_BUCKETS)
 
 
-def fetch_lender_rollup(
-    *,
-    today_str: str,
-    yesterday_str: str,
-    last_7_str: str,
-    last_30_str: str,
-    mtd_str: str,
-) -> list[dict]:
-    """Lender-wise repayment rollup over today / yesterday / 7d / 30d / MTD.
+_RANGE = ("completed_at >= (%(d0)s::date)::timestamp AT TIME ZONE 'Asia/Kolkata' "
+          "AND completed_at < (%(d1)s::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata'")
 
-    Keeps the original f-string template verbatim (POR §5): caller supplies
-    canonical YYYY-MM-DD strings. Pulls from v_repayment_report joined to
-    lending_loans — that view carries loan_id, which billing_payments does not.
+
+def fetch_range_kpis(d0, d1) -> dict:
+    """Completed repayments on IST days [d0, d1] plus the as-of day d1 and the
+    day before (the "today" / "yesterday" cards follow the selected end)."""
+    return run_query(f"""
+        SELECT
+            COUNT(*) FILTER (WHERE {_RANGE})                                AS total_cnt,
+            COALESCE(SUM(amount) FILTER (WHERE {_RANGE}), 0)                AS total_amt,
+            COUNT(*) FILTER (WHERE (completed_at AT TIME ZONE 'Asia/Kolkata')::date = %(d1)s::date) AS today_cnt,
+            COALESCE(SUM(amount) FILTER (
+                WHERE (completed_at AT TIME ZONE 'Asia/Kolkata')::date = %(d1)s::date), 0)          AS today_amt,
+            COUNT(*) FILTER (WHERE (completed_at AT TIME ZONE 'Asia/Kolkata')::date = %(d1)s::date - 1) AS yesterday_cnt,
+            COALESCE(SUM(amount) FILTER (
+                WHERE (completed_at AT TIME ZONE 'Asia/Kolkata')::date = %(d1)s::date - 1), 0)      AS yesterday_amt
+        FROM billing_payments
+        WHERE payment_type = 'loan_repayment' AND status = 'completed'
+          AND completed_at >= (LEAST(%(d0)s::date, %(d1)s::date - 1))::timestamp AT TIME ZONE 'Asia/Kolkata'
+          AND completed_at < (%(d1)s::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata'
+    """, {"d0": d0, "d1": d1})[0]
+
+
+def fetch_daily_range(d0, d1) -> list[dict]:
+    return run_query(f"""
+        SELECT (completed_at AT TIME ZONE 'Asia/Kolkata')::date AS day, COUNT(*) AS cnt, SUM(amount) AS total
+        FROM billing_payments
+        WHERE payment_type = 'loan_repayment' AND status = 'completed' AND {_RANGE}
+        GROUP BY 1 ORDER BY 1""", {"d0": d0, "d1": d1})
+
+
+def fetch_lender_rollup(*, d0, d1) -> list[dict]:
+    """Lender-wise repayments: today / yesterday / 7d / 30d / MTD ending on
+    the as-of day d1, plus the selected range [d0, d1].
+
+    11-Dec-2026: same source and date as the page totals (completed
+    billing_payments loan repayments, by completed_at; it read
+    v_repayment_report.paid_at), and the scan starts at the earliest bucket
+    (MTD used to lose the 1st on the 31st).
     """
     sql = f"""
         SELECT
             COALESCE(l.lender_name, 'Unknown') AS lender_name,
-
-            -- TODAY
-            COUNT(*) FILTER (
-                WHERE r.paid_at::date = '{today_str}'::date
-            ) AS today_cnt,
-            COALESCE(SUM(r.paid_amount) FILTER (
-                WHERE r.paid_at::date = '{today_str}'::date
-            ), 0) AS today_amt,
-
-            -- YESTERDAY
-            COUNT(*) FILTER (
-                WHERE r.paid_at::date = '{yesterday_str}'::date
-            ) AS yesterday_cnt,
-            COALESCE(SUM(r.paid_amount) FILTER (
-                WHERE r.paid_at::date = '{yesterday_str}'::date
-            ), 0) AS yesterday_amt,
-
-            -- LAST 7 DAYS
-            COUNT(*) FILTER (
-                WHERE r.paid_at::date >= '{last_7_str}'::date
-            ) AS last_7_cnt,
-            COALESCE(SUM(r.paid_amount) FILTER (
-                WHERE r.paid_at::date >= '{last_7_str}'::date
-            ), 0) AS last_7_amt,
-
-            -- LAST 30 DAYS
-            COUNT(*) FILTER (
-                WHERE r.paid_at::date >= '{last_30_str}'::date
-            ) AS last_30_cnt,
-            COALESCE(SUM(r.paid_amount) FILTER (
-                WHERE r.paid_at::date >= '{last_30_str}'::date
-            ), 0) AS last_30_amt,
-
-            -- MTD (Month-to-Date)
-            COUNT(*) FILTER (
-                WHERE r.paid_at::date >= '{mtd_str}'::date
-            ) AS mtd_cnt,
-            COALESCE(SUM(r.paid_amount) FILTER (
-                WHERE r.paid_at::date >= '{mtd_str}'::date
-            ), 0) AS mtd_amt
-
-        FROM public.v_repayment_report r
-        JOIN public.lending_loans l ON r.loan_id = l.loan_id
-        WHERE r.paid_at::date >= '{last_30_str}'::date
+            {LB.bucket_columns('p.completed_at', '*', 'p.amount')}
+        FROM public.billing_payments p
+        LEFT JOIN public.lending_loans l ON l.loan_id = p.loan_id
+        WHERE p.payment_type = 'loan_repayment' AND p.status = 'completed'
+          AND {LB.bucket_window('p.completed_at')}
         GROUP BY l.lender_name
         ORDER BY mtd_amt DESC;
     """
-    return run_query(sql)
+    return run_query(sql, LB.bucket_params(d0, d1))

@@ -17,6 +17,8 @@ F-string SQL (POR §5):
 # Nov 87,775 flagged vs 87,906 paid). The subquery keeps the old column names so the queries below are unchanged.
 from app.core.database import run_query
 from app.repositories import rollups
+from app.repositories import _lender_buckets as LB
+from app.services._sql.journeys import not_test_predicate as not_test
 
 
 def _rollup_or_live(rows, sql: str):
@@ -100,72 +102,50 @@ def fetch_fees_agg() -> dict:
     return _rollup_or_live(rollups.fees_agg(), _SQL_FEES_AGG)[0]
 
 
-def fetch_lender_fees(
-    *,
-    today_str: str,
-    yesterday_str: str,
-    last_7_str: str,
-    last_30_str: str,
-    mtd_str: str,
-) -> list[dict]:
-    """Lender-wise fee rollup across today / yesterday / last-7 / last-30 / MTD.
+_AF_WHERE = ("t.payment_type = 'assessment_fee' AND t.status = 'completed' "
+             "AND NOT COALESCE(t.is_simulation, FALSE) AND t.completed_at IS NOT NULL")
 
-    Keeps the original f-string template verbatim (POR §5): caller supplies
-    canonical YYYY-MM-DD strings. Not using %(name)s parameters here because
-    psycopg2's named-parameter substitution does not interpolate inside the
-    FILTER (WHERE …) clauses the way this query uses them — swapping to %s
-    would change the SQL text, which is deliberately out of scope.
+
+def fetch_range_agg(d0, d1) -> dict:
+    """{"cnt", "total"} of AF payments completed on IST days [d0, d1]."""
+    return run_query(f"""
+        SELECT COUNT(*) AS cnt, COALESCE(SUM(t.amount), 0) AS total
+        FROM billing_payments t
+        WHERE {_AF_WHERE}
+          AND t.completed_at >= (%(d0)s::date)::timestamp AT TIME ZONE 'Asia/Kolkata'
+          AND t.completed_at < (%(d1)s::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata'
+    """, {"d0": d0, "d1": d1})[0]
+
+
+def fetch_journeys_started(d0, d1) -> int:
+    """Signups in the MIS sense (mis_portal intel/data.py: signup_at =
+    journey_workflows.created_at, one per journey) on IST days [d0, d1]."""
+    return int(run_query(f"""
+        SELECT COUNT(*) AS n FROM journey_workflows w
+        WHERE w.created_at >= (%(d0)s::date)::timestamp AT TIME ZONE 'Asia/Kolkata'
+          AND w.created_at < (%(d1)s::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata'
+          AND {not_test('w.user_id')}
+    """, {"d0": d0, "d1": d1})[0]["n"])
+
+
+def fetch_lender_fees(*, d0, d1) -> list[dict]:
+    """Lender-wise AF payments: today / yesterday / last-7 / last-30 / MTD
+    ending on the as-of day d1, plus the selected range [d0, d1].
+
+    11-Dec-2026: same definition as the rest of the page (completed AF
+    payment, simulations excluded, dated by completed_at) — it used
+    COALESCE(payment_time, completed_at) and kept simulations — and the scan
+    starts at the earliest bucket (MTD used to lose the 1st on the 31st).
     """
     sql = f"""
         SELECT
             COALESCE(k.lender_name, 'Unknown') AS lender_name,
-
-            -- TODAY
-            COUNT(*) FILTER (
-                WHERE ((COALESCE(t.payment_time, t.completed_at) AT TIME ZONE 'Asia/Kolkata')::date = '{today_str}'::date)
-            ) AS today_cnt,
-            COALESCE(SUM(t.amount) FILTER (
-                WHERE ((COALESCE(t.payment_time, t.completed_at) AT TIME ZONE 'Asia/Kolkata')::date = '{today_str}'::date)
-            ), 0) AS today_amt,
-
-            -- YESTERDAY
-            COUNT(*) FILTER (
-                WHERE ((COALESCE(t.payment_time, t.completed_at) AT TIME ZONE 'Asia/Kolkata')::date = '{yesterday_str}'::date)
-            ) AS yesterday_cnt,
-            COALESCE(SUM(t.amount) FILTER (
-                WHERE ((COALESCE(t.payment_time, t.completed_at) AT TIME ZONE 'Asia/Kolkata')::date = '{yesterday_str}'::date)
-            ), 0) AS yesterday_amt,
-
-            -- LAST 7 DAYS
-            COUNT(*) FILTER (
-                WHERE ((COALESCE(t.payment_time, t.completed_at) AT TIME ZONE 'Asia/Kolkata')::date >= '{last_7_str}'::date)
-            ) AS last_7_cnt,
-            COALESCE(SUM(t.amount) FILTER (
-                WHERE ((COALESCE(t.payment_time, t.completed_at) AT TIME ZONE 'Asia/Kolkata')::date >= '{last_7_str}'::date)
-            ), 0) AS last_7_amt,
-
-            -- LAST 30 DAYS
-            COUNT(*) FILTER (
-                WHERE ((COALESCE(t.payment_time, t.completed_at) AT TIME ZONE 'Asia/Kolkata')::date >= '{last_30_str}'::date)
-            ) AS last_30_cnt,
-            COALESCE(SUM(t.amount) FILTER (
-                WHERE ((COALESCE(t.payment_time, t.completed_at) AT TIME ZONE 'Asia/Kolkata')::date >= '{last_30_str}'::date)
-            ), 0) AS last_30_amt,
-
-            -- MTD (Month to Date)
-            COUNT(*) FILTER (
-                WHERE ((COALESCE(t.payment_time, t.completed_at) AT TIME ZONE 'Asia/Kolkata')::date >= '{mtd_str}'::date)
-            ) AS mtd_cnt,
-            COALESCE(SUM(t.amount) FILTER (
-                WHERE ((COALESCE(t.payment_time, t.completed_at) AT TIME ZONE 'Asia/Kolkata')::date >= '{mtd_str}'::date)
-            ), 0) AS mtd_amt
-
+            {LB.bucket_columns('t.completed_at', '*', 't.amount')}
         FROM public.billing_payments t
         JOIN public.kyc_profiles k ON k.kyc_id = t.kyc_id
-        WHERE t.payment_type = 'assessment_fee'
-          AND t.status = 'completed'
-          AND (COALESCE(t.payment_time, t.completed_at) AT TIME ZONE 'Asia/Kolkata')::date >= '{last_30_str}'::date
+        WHERE {_AF_WHERE}
+          AND {LB.bucket_window('t.completed_at')}
         GROUP BY k.lender_name
         ORDER BY mtd_amt DESC;
     """
-    return run_query(sql)
+    return run_query(sql, LB.bucket_params(d0, d1))

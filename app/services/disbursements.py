@@ -13,6 +13,7 @@ inside summary(); /monthly serves a separate repo call so no sharing.
 import datetime
 
 from app.repositories import disbursements as repo
+from app.utils.dates import parse_range
 from app.utils.serializers import serialize_rows as _serialize
 
 
@@ -91,13 +92,17 @@ def hourly() -> list[dict]:
     ]
 
 
-def summary() -> dict:
-    today = datetime.date.today()
-    today_str = str(today)
-    yesterday_str = str(today - datetime.timedelta(days=1))
-    last_7_str = str(today - datetime.timedelta(days=6))
-    last_30_str = str(today - datetime.timedelta(days=29))
-    mtd_str = str(today.replace(day=1))
+def _in_range(day, d0, d1) -> bool:
+    day = day if isinstance(day, datetime.date) else datetime.date.fromisoformat(str(day)[:10])
+    return (d0 is None or day >= d0) and day <= d1
+
+
+def summary(date_from: str | None = None, date_to: str | None = None) -> dict:
+    """11-Dec-2026: optional IST range [date_from, date_to]. With a range the
+    headline totals (count, gross, net, ATS) and daily rows cover it; lender
+    buckets end on date_to plus a `range_*` bucket. Pending / ready /
+    pending-approval stay point-in-time (now). Without a range: all history."""
+    d0, d1 = parse_range(date_from, date_to)
 
     k = kpis()
 
@@ -107,7 +112,12 @@ def summary() -> dict:
         row["deductions"] = (row.get("gross") or 0) - (row.get("net") or 0)
         row["avg_ticket"] = round(row["gross"] / row["cnt"]) if row["cnt"] > 0 else 0
 
-    daily_rows = repo.fetch_daily()
+    daily_rows = [r for r in repo.fetch_daily() if _in_range(r["day"], d0, d1)]
+    if d0 is not None:
+        ra = repo.fetch_range_agg(d0, d1)
+        n, gross = int(ra["cnt"]), float(ra["gross"])
+        k = {**k, "total_disb": n, "total_gross": gross, "total_net": float(ra["net"]),
+             "avg_ticket": round(gross / n) if n else 0}
     status_rows = repo.fetch_status()
 
     bucket_rows = repo.fetch_ticket_buckets_count_alias()
@@ -116,13 +126,7 @@ def summary() -> dict:
         {"bucket": b, "count": lookup.get(b, 0)} for b in _BUCKET_ORDER_SUMMARY
     ]
 
-    lender_rows = repo.fetch_lender_rollup(
-        today_str=today_str,
-        yesterday_str=yesterday_str,
-        last_7_str=last_7_str,
-        last_30_str=last_30_str,
-        mtd_str=mtd_str,
-    )
+    lender_rows = repo.fetch_lender_rollup(d0=d0, d1=d1)
 
     return {
         "total_disbursed": k["total_disb"],
@@ -136,6 +140,7 @@ def summary() -> dict:
         "ready_by_lender": k["ready_by_lender"],
         "pending_approval_cnt": k["pending_approval_cnt"],
         "pending_approval_amount": k["pending_approval_amt"],
+        "range": {"from": d0.isoformat() if d0 else None, "to": d1.isoformat()},
         "monthly": monthly_rows,
         "daily": _serialize(daily_rows),
         "status_distribution": _serialize(status_rows),

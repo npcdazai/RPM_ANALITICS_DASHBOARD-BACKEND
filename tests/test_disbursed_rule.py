@@ -53,6 +53,6 @@ def test_today_and_range_queries_apply_rule(monkeypatch):
 def test_lender_rollup_applies_rule(monkeypatch):
     seen = {}
     monkeypatch.setattr(disbursements, "run_query", lambda sql, *a, **k: seen.setdefault("sql", sql) and [])
-    disbursements.fetch_lender_rollup(today_str="2026-12-02", yesterday_str="2026-12-01",
-                                      last_7_str="2026-11-26", last_30_str="2026-11-03", mtd_str="2026-12-01")
+    from datetime import date
+    disbursements.fetch_lender_rollup(d0=None, d1=date(2026, 12, 2))
     assert "l.status IN ('active', 'closed', 'overdue')" in seen["sql"]

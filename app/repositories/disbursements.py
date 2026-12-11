@@ -5,6 +5,7 @@ MUST pass canonical YYYY-MM-DD strings. Same pattern as fees.py.
 """
 from app.core.database import run_query
 from app.repositories import rollups
+from app.repositories import _lender_buckets as LB
 from app.services._sql.disbursed import LOAN_STATUS_SQL, completed_disbursal
 
 _DONE = completed_disbursal()   # completed row AND loan active/closed/overdue
@@ -192,66 +193,37 @@ def fetch_kpi_pending_approval() -> dict:
     return run_query(_SQL_KPI_PENDING_APPROVAL)[0]
 
 
-def fetch_lender_rollup(
-    *,
-    today_str: str,
-    yesterday_str: str,
-    last_7_str: str,
-    last_30_str: str,
-    mtd_str: str,
-) -> list[dict]:
-    """Lender-wise disbursement rollup over today/yesterday/7d/30d/MTD."""
+def fetch_range_agg(d0, d1) -> dict:
+    """{"cnt", "gross", "net"} of counted disbursals on IST days [d0, d1]."""
+    return run_query(f"""
+        SELECT COUNT(*) AS cnt, COALESCE(SUM(amount), 0) AS gross,
+               COALESCE(SUM(net_disbursed_amount), 0) AS net
+        FROM lending_loan_disbursements
+        WHERE {_DONE}
+          AND disbursed_at >= (%(d0)s::date)::timestamp AT TIME ZONE 'Asia/Kolkata'
+          AND disbursed_at < (%(d1)s::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata'
+    """, {"d0": d0, "d1": d1})[0]
+
+
+def fetch_lender_rollup(*, d0, d1) -> list[dict]:
+    """Lender-wise disbursals: today / yesterday / 7d / 30d / MTD ending on
+    the as-of day d1, plus the selected range [d0, d1].
+
+    11-Dec-2026: the page's own disbursal rule (completed row AND loan
+    active/closed/overdue) — the extra `transaction_id IS NOT NULL` filter
+    made this table disagree with the page totals — and the scan starts at
+    the earliest bucket (MTD used to lose the 1st on the 31st).
+    """
     sql = f"""
         SELECT
             COALESCE(l.lender_name, 'Unknown') AS lender_name,
-
-            -- TODAY
-            COUNT(DISTINCT d.loan_id) FILTER (
-                WHERE ((d.disbursed_at AT TIME ZONE 'Asia/Kolkata')::date = '{today_str}'::date)
-            ) AS today_cnt,
-            COALESCE(SUM(d.amount) FILTER (
-                WHERE ((d.disbursed_at AT TIME ZONE 'Asia/Kolkata')::date = '{today_str}'::date)
-            ), 0) AS today_amt,
-
-            -- YESTERDAY
-            COUNT(DISTINCT d.loan_id) FILTER (
-                WHERE ((d.disbursed_at AT TIME ZONE 'Asia/Kolkata')::date = '{yesterday_str}'::date)
-            ) AS yesterday_cnt,
-            COALESCE(SUM(d.amount) FILTER (
-                WHERE ((d.disbursed_at AT TIME ZONE 'Asia/Kolkata')::date = '{yesterday_str}'::date)
-            ), 0) AS yesterday_amt,
-
-            -- LAST 7 DAYS
-            COUNT(DISTINCT d.loan_id) FILTER (
-                WHERE ((d.disbursed_at AT TIME ZONE 'Asia/Kolkata')::date >= '{last_7_str}'::date)
-            ) AS last_7_cnt,
-            COALESCE(SUM(d.amount) FILTER (
-                WHERE ((d.disbursed_at AT TIME ZONE 'Asia/Kolkata')::date >= '{last_7_str}'::date)
-            ), 0) AS last_7_amt,
-
-            -- LAST 30 DAYS
-            COUNT(DISTINCT d.loan_id) FILTER (
-                WHERE ((d.disbursed_at AT TIME ZONE 'Asia/Kolkata')::date >= '{last_30_str}'::date)
-            ) AS last_30_cnt,
-            COALESCE(SUM(d.amount) FILTER (
-                WHERE ((d.disbursed_at AT TIME ZONE 'Asia/Kolkata')::date >= '{last_30_str}'::date)
-            ), 0) AS last_30_amt,
-
-            -- MTD (Month to Date)
-            COUNT(DISTINCT d.loan_id) FILTER (
-                WHERE ((d.disbursed_at AT TIME ZONE 'Asia/Kolkata')::date >= '{mtd_str}'::date)
-            ) AS mtd_cnt,
-            COALESCE(SUM(d.amount) FILTER (
-                WHERE ((d.disbursed_at AT TIME ZONE 'Asia/Kolkata')::date >= '{mtd_str}'::date)
-            ), 0) AS mtd_amt
-
+            {LB.bucket_columns('d.disbursed_at', 'DISTINCT d.loan_id', 'd.amount')}
         FROM public.lending_loan_disbursements d
         JOIN public.lending_loans l ON l.loan_id = d.loan_id
         WHERE d.status = 'completed'
           AND l.status IN {LOAN_STATUS_SQL}   -- genuinely disbursed loans only
-          AND d.transaction_id IS NOT NULL
-          AND (d.disbursed_at AT TIME ZONE 'Asia/Kolkata')::date >= '{last_30_str}'::date
+          AND {LB.bucket_window('d.disbursed_at')}
         GROUP BY l.lender_name
         ORDER BY mtd_amt DESC;
     """
-    return run_query(sql)
+    return run_query(sql, LB.bucket_params(d0, d1))
