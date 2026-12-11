@@ -171,6 +171,15 @@ CAMPAIGNS_DB_PORT = int(os.getenv("CAMPAIGNS_DB_PORT") or "5432")
 CAMPAIGNS_DB_USER = os.getenv("CAMPAIGNS_DB_USER", "")
 CAMPAIGNS_DB_PASSWORD = os.getenv("CAMPAIGNS_DB_PASSWORD", "")
 CAMPAIGNS_DB_NAME = os.getenv("CAMPAIGNS_DB_NAME", "quickmoney_campaigns")
+# ── …or the portal's read-only campaigns API (takes precedence when both set) ─
+# Base URL up to and including /api/partner/campaigns, plus the bearer token the
+# portal owner issued. The API returns phone_hash already computed with the SAME
+# CAMPAIGN_PHONE_PEPPER (the portal is given this backend's value); raw phones
+# never leave the portal.
+CAMPAIGNS_API_URL = os.getenv("CAMPAIGNS_API_URL", "").rstrip("/")
+CAMPAIGNS_API_TOKEN = os.getenv("CAMPAIGNS_API_TOKEN", "")
+CAMPAIGNS_API_TIMEOUT = int(os.getenv("CAMPAIGNS_API_TIMEOUT") or "300")       # read timeout per request, s
+CAMPAIGNS_API_WINDOW_DAYS = int(os.getenv("CAMPAIGNS_API_WINDOW_DAYS") or "7")  # send days per funnel/events call
 # Pepper of the phone hash joining journeys to campaign touches. Must be the
 # same for the rollup worker and the campaign import (both read this env var).
 CAMPAIGN_PHONE_PEPPER = os.getenv("CAMPAIGN_PHONE_PEPPER", "")

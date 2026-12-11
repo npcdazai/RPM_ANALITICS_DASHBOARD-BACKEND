@@ -166,6 +166,12 @@ def page(f: dict) -> dict:
                          "clicked, applications, af_paid, af_amount, disbursed, disbursed_amount, rejected "
                          "FROM analytics.campaign_funnel ORDER BY send_day, ord")
     if not all_rows:
+        if not st["refreshed_at"]:   # the import has never succeeded
+            note = ("WhatsApp campaign data is not loaded: set CAMPAIGNS_API_URL + CAMPAIGNS_API_TOKEN (the MIS "
+                    "portal's read-only campaigns API; or CAMPAIGNS_DB_* for a direct campaign-DB connection) and "
+                    "the matching CAMPAIGN_PHONE_PEPPER in backend/.env, then restart the campaigns import worker."
+                    + (f" Last import error: {st['error']}" if st.get("error") else ""))
+            return {**_empty(note), "meta": meta}
         return {**_empty("Campaign history is being computed (first run ~15 minutes). Reload shortly."), "meta": meta}
     d0, d1 = date.fromisoformat(f["d0"]), date.fromisoformat(f["d1"])
     df = [dict(r, **{c: float(r[c] or 0) for c in NUMS}) for r in all_rows if d0 <= r["send_day"] <= d1]
