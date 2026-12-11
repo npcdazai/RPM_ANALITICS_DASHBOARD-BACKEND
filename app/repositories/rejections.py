@@ -410,7 +410,8 @@ def fetch_drill(flt, where: str) -> dict:
     one row of JSON columns — totals, per-period series (count, AF, median
     time), category / lender / step / channel / segment / score-band splits,
     time-to-rejection buckets and the raw reason pairs (the service turns
-    them into readable reasons). Rates use the period's signups (same filters)."""
+    them into readable reasons). Rates = the slice's rejections among the period's
+    signups (`_xc`, N4) ÷ those signups (same filters)."""
     return run_query(f"""
         WITH {_frame(flt.scope)},
         _x AS MATERIALIZED (
@@ -418,6 +419,13 @@ def fetch_drill(flt, where: str) -> dict:
             WHERE {where} AND {flt.rej_in}
         ),
         _s AS MATERIALIZED (SELECT * FROM _r WHERE {flt.sig_in}),
+        -- N4 (11-Dec-2026): rate numerator = the slice's rejections AMONG the signups
+        -- denominator (journeys started in the range, rejected at any time), whatever the
+        -- basis. Same rows as _x on the signup basis; the counts above stay event-dated.
+        _xc AS MATERIALIZED (
+            SELECT r.* FROM _r r
+            WHERE {where} AND {flt.sig_in}
+        ),
         _got AS (
             SELECT ckey, MAX(disbursed_at) AS last_disb FROM analytics.journey_facts
             WHERE disbursed IS TRUE AND ckey IN (SELECT ckey FROM _x) GROUP BY ckey
@@ -437,6 +445,9 @@ def fetch_drill(flt, where: str) -> dict:
           (SELECT COUNT(*) FROM _r WHERE cat IS NOT NULL AND {flt.rej_in})             AS all_rejected,
           (SELECT COUNT(*) FROM _r WHERE cat = COALESCE(%(rcat)s::text, cat) AND {flt.rej_in}) AS cat_rejected,
           (SELECT COUNT(*) FROM _s)                                                     AS signups,
+          (SELECT COUNT(*) FROM _xc)                                                    AS cohort_n,
+          (SELECT COALESCE(json_agg(t), '[]') FROM (
+              SELECT {flt.bucket('signup_at')} AS period, COUNT(*) AS n FROM _xc GROUP BY 1) t) AS cohort_series,
           (SELECT COALESCE(json_agg(t), '[]') FROM (
               SELECT {flt.bucket(flt.rej_col)} AS period, COUNT(*) AS n,
                      COALESCE(SUM(af_amount) FILTER (WHERE af_paid IS TRUE), 0) AS af_amount,
@@ -471,9 +482,10 @@ def fetch_drill(flt, where: str) -> dict:
                           WHEN hrs < 168 THEN 4 WHEN hrs < 720 THEN 5 ELSE 6 END AS bucket, COUNT(*) AS n
               FROM _x GROUP BY 1) t)                                                   AS ttr,
           (SELECT COALESCE(json_agg(t ORDER BY t.n DESC), '[]') FROM (
-              SELECT c.utm_source, c.n, s.signups FROM
+              SELECT c.utm_source, c.n, s.signups, COALESCE(k.n, 0) AS cohort_n FROM
                 (SELECT utm_source, COUNT(*) AS n FROM _x GROUP BY 1) c
                 LEFT JOIN (SELECT utm_source, COUNT(*) AS signups FROM _s GROUP BY 1) s USING (utm_source)
+                LEFT JOIN (SELECT utm_source, COUNT(*) AS n FROM _xc GROUP BY 1) k USING (utm_source)
               ORDER BY c.n DESC LIMIT 15) t)                                           AS channels
     """, flt.params)[0]
 
@@ -489,15 +501,24 @@ def fetch_drill_extra(flt, where: str) -> dict:
             WHERE {where} AND {flt.rej_in}
         ),
         _s AS MATERIALIZED (SELECT * FROM _r WHERE {flt.sig_in}),
+        -- N4 (11-Dec-2026): rate numerator = the slice's rejections AMONG the signups
+        -- denominator (journeys started in the range, rejected at any time), whatever the
+        -- basis. Same rows as _x on the signup basis; the counts above stay event-dated.
+        _xc AS MATERIALIZED (
+            SELECT r.* FROM _r r
+            WHERE {where} AND {flt.sig_in}
+        ),
         _xs AS (SELECT d.dim, d.seg FROM _x x CROSS JOIN LATERAL {_segment_values('x')} AS d(dim, seg)),
+        _xcs AS (SELECT d.dim, d.seg FROM _xc x CROSS JOIN LATERAL {_segment_values('x')} AS d(dim, seg)),
         _ss AS (SELECT d.dim, d.seg FROM _s s CROSS JOIN LATERAL {_segment_values('s')} AS d(dim, seg)),
         {_latest_score_cte('_x')}
         SELECT
           (SELECT COUNT(*) FROM _x)                                                     AS n,
           (SELECT COALESCE(json_agg(t), '[]') FROM (
-              SELECT a.dim, a.seg, a.n, b.signups FROM
+              SELECT a.dim, a.seg, a.n, b.signups, COALESCE(c.n, 0) AS cohort_n FROM
                 (SELECT dim, seg, COUNT(*) AS n FROM _xs GROUP BY 1, 2) a
                 JOIN (SELECT dim, seg, COUNT(*) AS signups FROM _ss GROUP BY 1, 2) b USING (dim, seg)
+                LEFT JOIN (SELECT dim, seg, COUNT(*) AS n FROM _xcs GROUP BY 1, 2) c USING (dim, seg)
               WHERE b.signups >= 50) t)                                                AS segments,
           (SELECT COALESCE(json_agg(t), '[]') FROM (
               SELECT CASE WHEN x.application_id IS NULL THEN 0 WHEN k.application_id IS NULL THEN 1

@@ -4,6 +4,9 @@
 functions it used to (POR §5 trap 2). The in-place rename
 `median -> median_score` on the bureau-scores list is applied to a FRESH
 list built by `bureau_scores()`, so /bureau-scores never leaks the rename.
+
+d0/d1 (N12, 11-Dec-2026): optional inclusive IST days on the bureau pull
+(fetched_at); None = all history (the original behaviour).
 """
 from app.repositories import credit as repo
 from app.utils.serializers import serialize_rows as _serialize
@@ -19,10 +22,10 @@ _BUCKET_ORDER = [
 ]
 
 
-def kpis() -> dict:
+def kpis(d0=None, d1=None) -> dict:
     """Backs /kpis; also called by summary()."""
-    stats = repo.fetch_stats()
-    bureau_total = repo.fetch_bureau_total()
+    stats = repo.fetch_stats(d0, d1)
+    bureau_total = repo.fetch_bureau_total(d0, d1)
 
     total = stats["total"] or 0
     good = stats["good_count"] or 0
@@ -37,57 +40,57 @@ def kpis() -> dict:
     }
 
 
-def scores() -> list[dict]:
-    return _serialize(repo.fetch_scores())
+def scores(d0=None, d1=None) -> list[dict]:
+    return _serialize(repo.fetch_scores(d0, d1))
 
 
-def bureau_distribution() -> list[dict]:
-    return _serialize(repo.fetch_bureau_distribution())
+def bureau_distribution(d0=None, d1=None) -> list[dict]:
+    return _serialize(repo.fetch_bureau_distribution(d0, d1))
 
 
-def verification_status() -> list[dict]:
-    return _serialize(repo.fetch_verification_status())
+def verification_status(d0=None, d1=None) -> list[dict]:
+    return _serialize(repo.fetch_verification_status(d0, d1))
 
 
-def score_buckets() -> list[dict]:
+def score_buckets(d0=None, d1=None) -> list[dict]:
     """Ordered score-bucket list; missing buckets filled with 0."""
-    rows = repo.fetch_score_buckets()
+    rows = repo.fetch_score_buckets(d0, d1)
     lookup = {r["bucket"]: r["cnt"] for r in rows}
     return [{"bucket": b, "cnt": lookup.get(b, 0)} for b in _BUCKET_ORDER]
 
 
-def monthly_trend() -> list[dict]:
-    return _serialize(repo.fetch_monthly_trend())
+def monthly_trend(d0=None, d1=None) -> list[dict]:
+    return _serialize(repo.fetch_monthly_trend(d0, d1))
 
 
-def monthly_quality() -> list[dict]:
-    return _serialize(repo.fetch_monthly_quality())
+def monthly_quality(d0=None, d1=None) -> list[dict]:
+    return _serialize(repo.fetch_monthly_quality(d0, d1))
 
 
-def bureau_scores() -> list[dict]:
-    return _serialize(repo.fetch_bureau_scores())
+def bureau_scores(d0=None, d1=None) -> list[dict]:
+    return _serialize(repo.fetch_bureau_scores(d0, d1))
 
 
-def summary() -> dict:
+def summary(d0=None, d1=None) -> dict:
     """Backs /summary. Calls sibling services, never router functions."""
-    k = kpis()
+    k = kpis(d0, d1)
 
-    hist_rows = repo.fetch_score_histogram()
+    hist_rows = repo.fetch_score_histogram(d0, d1)
     hist_lookup = {r["range"]: int(r["count"]) for r in hist_rows}
     score_histogram = [{"range": b, "count": hist_lookup.get(b, 0)} for b in _HIST_ORDER]
 
-    buckets = score_buckets()
-    bureau = bureau_distribution()
-    verif = verification_status()
+    buckets = score_buckets(d0, d1)
+    bureau = bureau_distribution(d0, d1)
+    verif = verification_status(d0, d1)
 
     # Fresh copy — the in-place rename below must not leak into /bureau-scores.
-    bureau_sc = bureau_scores()
+    bureau_sc = bureau_scores(d0, d1)
     for row in bureau_sc:
         if "median" in row:
             row["median_score"] = row.pop("median")
 
-    trend = monthly_trend()
-    quality = monthly_quality()
+    trend = monthly_trend(d0, d1)
+    quality = monthly_quality(d0, d1)
 
     return {
         **k,
