@@ -14,6 +14,7 @@ from decimal import Decimal
 from psycopg2.extras import execute_values
 
 from app.core.database import run_query, run_write_tx
+from app.utils.dates import now_ist
 
 ALLOC_COLS = ["loan_number", "allocation_type", "agency_name", "agent_name", "allocation_date"]
 
@@ -32,7 +33,7 @@ def allocations(active_only: bool = False) -> list[dict]:
 def template_csv() -> str:
     buf = io.StringIO()
     w = csv.writer(buf)
-    today = datetime.now().strftime("%Y-%m-%d")
+    today = now_ist().strftime("%Y-%m-%d")
     w.writerow(ALLOC_COLS)
     w.writerow(["LN2026000123", "Self", "", "Priya (internal)", today])
     w.writerow(["LN2026000124", "Agency", "ABC Recoveries", "Ramesh", today])
@@ -61,7 +62,7 @@ def _read_rows(data: bytes) -> list[dict]:
 def _parse_when(s: str):
     s = (s or "").strip()
     if not s:
-        return datetime.now()
+        return now_ist()
     for fmt in ("%Y-%m-%d", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d %H:%M", "%d-%m-%Y", "%d/%m/%Y"):
         try:
             return datetime.strptime(s, fmt)
@@ -82,7 +83,7 @@ def upload(data: bytes, known_loans: set[str], who: str | None = None) -> dict:
     miss = [c for c in ("loan_number", "allocation_type") if c not in cols]
     if miss:
         raise ValueError(f"missing column(s): {', '.join(miss)} — download the format")
-    batch = datetime.now().strftime("%Y%m%d%H%M%S%f")
+    batch = now_ist().strftime("%Y%m%d%H%M%S%f")
     cur_map = {r["loan_number"]: r for r in allocations(True)}
     res = {"new": 0, "changed": 0, "unassigned": 0, "unchanged": 0, "errors": []}
     closes: list[tuple] = []

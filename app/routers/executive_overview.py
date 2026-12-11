@@ -8,12 +8,12 @@ An Excel download used to live here under `/export.xlsx`; it was removed on
 17-Nov-2026. No export surface is being added anywhere until explicitly
 asked for.
 """
-from datetime import date
 
 from fastapi import APIRouter, Query
 
 from app.core.cache import cached_endpoint
 from app.services import executive_overview as svc
+from app.utils.dates import today_ist
 from app.utils.validators import (
     PLATFORMS, check_max_range, clean_choice, clean_date_range, clean_lender,
 )
@@ -23,7 +23,7 @@ router = APIRouter()
 
 def _resolve_filters(date_from, date_to, basis):
     d0, d1 = clean_date_range(date_from, date_to)
-    today = date.today().isoformat()
+    today = today_ist().isoformat()
     d0 = d0 or today
     d1 = d1 or today
     if d0 > d1:  # only one side given and it lies after today

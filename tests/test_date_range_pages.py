@@ -117,3 +117,34 @@ def test_repay_summary_range(monkeypatch):
     monkeypatch.setattr(rrepo, "fetch_lender_rollup", lambda **k: [])
     out = rsvc.summary("2026-12-01", "2026-12-09")
     assert (out["total_cnt"], out["today_cnt"], out["pending_cnt"], out["avg_ticket"]) == (3, 1, 2, 100)
+
+
+def test_signups_mom_matched_days():
+    from app.services import signups as ssvc
+    rows = [{"day": date(2026, 11, d), "cnt": 10} for d in range(1, 31)] + \
+           [{"day": date(2026, 12, d), "cnt": 12} for d in range(1, 12)]
+    this, last, first = ssvc._matched_mom(rows, date(2026, 12, 11))
+    assert (this, last, first) == (132, 110, date(2026, 11, 1))    # 11 days vs 11 days, not vs 300
+
+
+def test_signups_mom_clamps_short_month():
+    from app.services import signups as ssvc
+    rows = [{"day": date(2026, 2, d), "cnt": 1} for d in range(1, 29)] + [{"day": date(2026, 3, 31), "cnt": 5}]
+    this, last, _ = ssvc._matched_mom(rows, date(2026, 3, 31))
+    assert (this, last) == (5, 28)
+
+
+def test_signups_summary_range(monkeypatch):
+    from app.repositories import signups as srepo
+    from app.services import signups as ssvc
+    monkeypatch.setattr(ssvc, "today_ist", lambda: date(2026, 12, 11))
+    monkeypatch.setattr(srepo, "fetch_monthly", lambda: [{"month": "2026-11", "cnt": 300}, {"month": "2026-12", "cnt": 132}])
+    asked = {}
+    monkeypatch.setattr(srepo, "fetch_daily_since", lambda d0: asked.setdefault("d0", d0) and (
+        [{"day": date(2026, 11, d), "cnt": 10} for d in range(1, 31)]
+        + [{"day": date(2026, 12, d), "cnt": 12} for d in range(1, 12)]))
+    monkeypatch.setattr(srepo, "fetch_sources_top10", lambda: [])
+    out = ssvc.summary("2026-12-01", "2026-12-09")
+    assert out["range_total"] == 108 and len(out["daily"]) == 9
+    assert out["mom_growth"] == 20.0 and out["last_month"] == 300
+    assert asked["d0"] == date(2026, 11, 1)

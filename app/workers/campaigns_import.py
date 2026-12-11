@@ -206,7 +206,7 @@ def run_import(src, dst, *, full: bool = False, today: date | None = None) -> di
     Asia/Kolkata). `src` and `dst` may be the same connection (fixture DB)."""
     from app.workers import rollup as W
 
-    today = today or datetime.now().date()
+    today = today or now_ist().date()
     out: dict = {}
     with dst.cursor() as cur:
         started = W._db_now(cur)

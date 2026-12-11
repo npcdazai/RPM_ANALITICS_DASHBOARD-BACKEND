@@ -46,5 +46,20 @@ def fetch_daily_90d() -> list[dict]:
     return _rollup_or_live(rollups.daily_count_since("signups", 90), _SQL_DAILY_90D)
 
 
+_SQL_DAILY_SINCE = """
+    SELECT (created_at AT TIME ZONE 'Asia/Kolkata')::date AS day, COUNT(*) AS cnt
+    FROM core_users
+    WHERE created_at >= (%(d0)s::date)::timestamp AT TIME ZONE 'Asia/Kolkata'
+    GROUP BY 1 ORDER BY 1
+"""
+
+
+def fetch_daily_since(d0) -> list[dict]:
+    """Daily sign-ups (core_users, IST days) from d0 to now."""
+    from app.utils.dates import today_ist
+    rows = rollups.daily_count_since("signups", (today_ist() - d0).days)
+    return rows if rows is not None else run_query(_SQL_DAILY_SINCE, {"d0": d0})
+
+
 def fetch_sources_top10() -> list[dict]:
     return run_query(_SQL_SOURCES_TOP10)

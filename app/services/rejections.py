@@ -16,6 +16,7 @@ from app.repositories import rejections as repo
 from app.services._sql.journeys import STEP_ORDER
 from app.services.intel_funnel import _lender_reason_key, screening_groups
 from app.utils.serializers import serialize_rows as _serialize
+from app.utils.dates import today_ist
 
 
 def _date_clause(date_from, date_to, col: str = "created_at") -> str:
@@ -135,7 +136,7 @@ class AnalysisFilter:
         month seen in the data (month grain)."""
         if self.grain == "day":
             d0, d1 = date.fromisoformat(self.date_from), date.fromisoformat(self.date_to)
-            d1 = min(d1, date.today())
+            d1 = min(d1, today_ist())
             return [(d0 + timedelta(days=i)).isoformat() for i in range((d1 - d0).days + 1)]
         return sorted(p for p in seen if p)
 

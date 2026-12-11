@@ -33,6 +33,7 @@ from app.core.database import run_query
 from app.repositories import rollups
 from app.services import _intel_rules as R
 from app.utils.validators import check_max_range, clean_date, clean_date_range
+from app.utils.dates import today_ist
 
 _META_TTL = 300.0
 _meta_lock = threading.Lock()
@@ -86,7 +87,7 @@ def number(lo: float, hi: float, default: float | None = None) -> Callable:
 def month(default_today: bool = True) -> Callable:
     def _v(value, name):
         if value in (None, ""):
-            return date.today().strftime("%Y-%m") if default_today else None
+            return today_ist().strftime("%Y-%m") if default_today else None
         v = str(value)[:7]
         try:
             date.fromisoformat(v + "-01")
@@ -156,7 +157,7 @@ def resolve_filters(request: Request, extras: dict[str, Callable] | None = None,
     if unknown:
         raise HTTPException(422, f"unknown parameter(s): {', '.join(sorted(unknown))}")
     d0, d1 = clean_date_range(q.get("date_from") or q.get("from"), q.get("date_to") or q.get("to"))
-    today = date.today().isoformat()
+    today = today_ist().isoformat()
     d0, d1 = d0 or today, d1 or today
     if d0 > d1:
         d0, d1 = d1, d0

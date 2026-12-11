@@ -22,6 +22,7 @@ from datetime import timezone
 from app.core.database import run_query
 from app.services._sql import intel as I
 from app.services._sql.loan_book import loan_book_cte
+from app.utils.dates import today_ist
 
 IST = timezone(timedelta(hours=5, minutes=30), "IST")   # no DST; no tzdata needed
 
@@ -169,4 +170,4 @@ def data_version(table: str, ts_col: str) -> str:
 
 
 def iso_month_today() -> str:
-    return date.today().strftime("%Y-%m")
+    return today_ist().strftime("%Y-%m")
