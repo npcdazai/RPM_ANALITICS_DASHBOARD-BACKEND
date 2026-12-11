@@ -44,7 +44,7 @@ class Kpi:
 
 KPIS: dict[str, Kpi] = {k.key: k for k in (
     Kpi("signups", "Sign Ups", "count", "signups",
-        description="New user registrations.",
+        description="Journeys started (the MIS signup: one per application journey).",
         related=("fee_conversion", "fees", "rejection_rate")),
     Kpi("profiles", "Profiles Created", "count", "profiles",
         description="KYC profiles created.",
@@ -195,7 +195,11 @@ def _parallel(jobs: dict) -> dict:
 def _daily_from_rollup(measures: set[str], lo: date, hi: date) -> dict[str, dict[date, float]] | None:
     """Daily values of the measures that have a rollup (others are left out
     for the caller to fill from journey_facts). None = rollups not ready."""
-    measures = {m for m in measures if m in repo.ROLLUP_MEASURES}
+    # N8 (11-Dec-2026): one source. Every measure journey_facts has comes from journey_facts, filtered
+    # or not, so a slice always adds up to the total (the rollups counted signups as core_users rows
+    # and fees/disbursals by table, the slices by journey). Only measures with no journey-level
+    # equivalent (profiles) still read the rollup.
+    measures = {m for m in measures if m in repo.ROLLUP_MEASURES and m not in repo.JF_MEASURES}
     if not measures:
         return {}
     metrics = {repo.ROLLUP_MEASURES[m][0] for m in measures}
@@ -240,10 +244,10 @@ def summary(date_from: str | None, date_to: str | None, filters: dict) -> dict:
     spark_from = min(period.d0, period.d1 - timedelta(days=SPARK_MIN_DAYS - 1))
     lo = min(period.prev.d0, spark_from)
     measures = {m for k in KPIS.values() for m in k.measures}
-    source = "rollup"
     daily = None if _filters_active(filters) else _daily_from_rollup(measures, lo, period.d1)
     if daily is None:
-        source, daily = "journeys", {}
+        daily = {}
+    source = "journeys"   # N8: headline and slices from journey_facts (profiles: rollup)
     # measures without a rollup (or all of them when filtered) from journey_facts
     jf_measures = sorted(m for m in measures if m in repo.JF_MEASURES and m not in daily)
     res = _parallel({m: (lambda m=m: repo.fetch_jf(m, lo.isoformat(), period.d1.isoformat(),
@@ -324,7 +328,7 @@ def detail(key: str, date_from: str | None, date_to: str | None, filters: dict,
     res = _parallel(jobs)
 
     daily = res.get("_rollup")
-    source = "rollup"
+    source = "journeys" if kpi.has_breakdowns else "rollup"   # N8: one source per KPI
     if daily is None:
         if not kpi.has_breakdowns:
             raise HTTPException(503, "This KPI needs the daily rollups, which are not available right now")
