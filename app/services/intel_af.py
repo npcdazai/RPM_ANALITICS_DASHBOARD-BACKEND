@@ -48,8 +48,8 @@ def page(f: dict) -> dict:
               SELECT COUNT(*) FILTER (WHERE age <= 30) AS inside,
                      COUNT(*) FILTER (WHERE age >= 25 AND age <= 30) AS near,
                      COUNT(*) FILTER (WHERE age > 30) AS expired
-              FROM (SELECT FLOOR(EXTRACT(EPOCH FROM now() - signup_at) / 86400) AS age FROM _e
-                    WHERE NOT af_paid AND NOT is_direct AND NOT COALESCE(is_rejected, FALSE)) u) x) AS inv
+              FROM (SELECT {I.age_days_as_of()} AS age FROM _e
+                    WHERE {I.unpaid_lead_as_of()}) u) x) AS inv
         """, b.params)[0]
 
     led = {x["grp"]: x for x in res["ledger"] or []}
@@ -98,7 +98,7 @@ def page(f: dict) -> dict:
             I.table("AF amount actually paid", [I.col("amount", "AF amount ₹", "inr"), I.col("n", "Payments"),
                                                 I.col("share", "% of payments", "pct"),
                                                 I.col("af", "Total ₹", "inr")], amt),
-            I.table("Unpaid partner leads (all history, as of now)",
+            I.table(f"Unpaid partner leads (all history, {I.as_of_label(f)})",
                     [I.col("bucket", "Bucket", "text"), I.col("n", "Journeys")],
                     [{"bucket": "Inside window (≤30 days)", "n": int(inv["inside"])},
                      {"bucket": "Near expiry (day 25–30)", "n": int(inv["near"])},

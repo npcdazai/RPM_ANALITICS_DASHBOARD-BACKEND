@@ -164,6 +164,43 @@ def in_range(col_: str) -> str:
     return f"({col_} >= %(d0)s::date AND {col_} < (%(d1)s::date + 1))"
 
 
+# ── As-of (E4, 11-Dec-2026) ─────────────────────────────────────────────────
+# "Now" for backlog tables = the end of the selected range (IST midnight after
+# d1), never later than the real now: an older range shows the backlog as it
+# stood then. Needs %(d1)s bound. Identical to now() when the range ends today.
+AS_OF = "LEAST(now(), (%(d1)s::date + 1)::timestamptz)"
+
+
+def unpaid_lead_as_of(a: str = "") -> str:
+    """Partner lead that had not paid AF (and was not rejected) at AS_OF."""
+    p = f"{a}." if a else ""
+    return (f"{p}signup_at < {AS_OF} AND NOT {p}is_direct "
+            f"AND NOT (COALESCE({p}af_paid, FALSE) AND {p}af_at < {AS_OF}) "
+            f"AND NOT (COALESCE({p}is_rejected, FALSE) AND COALESCE({p}last_activity_at, {p}signup_at) < {AS_OF})")
+
+
+def age_days_as_of(a: str = "") -> str:
+    p = f"{a}." if a else ""
+    return f"FLOOR(EXTRACT(EPOCH FROM {AS_OF} - {p}signup_at) / 86400)"
+
+
+def as_of_label(f: dict) -> str:
+    from app.utils.dates import today_ist
+    return "as of now" if f["d1"] >= today_ist().isoformat() else f"as of end of {f['d1']}"
+
+
+def rfd_sql(a: str = "f") -> str:
+    """E2 (11-Dec-2026) Ready For Disbursal, as the admin export's "Ready For
+    Disbursement": the journey is at the disbursement step, AF paid, not
+    rejected, and its loan is not yet disbursed (status rule active / closed /
+    overdue) nor cancelled. A current state (journey_facts holds no history),
+    so it is always "now". Replica 11-Dec-2026: 171 journeys, all approved,
+    loan status ready_for_disbursement."""
+    return (f"({a}.current_step = 'disbursement' AND NOT COALESCE({a}.is_rejected, FALSE) "
+            f"AND COALESCE({a}.af_paid, FALSE) AND NOT COALESCE({a}.disbursed, FALSE) "
+            f"AND COALESCE({a}.loan_status, '') NOT IN ('active', 'closed', 'overdue', 'cancelled', 'rejected'))")
+
+
 # ── Filters (metrics.py:248) ─────────────────────────────────────────────────
 
 def dim_col(f: dict) -> str:

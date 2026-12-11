@@ -23,12 +23,13 @@ def test_screening_groups_first_match_and_order():
 
 def test_funnel_rows_pct_of_signups_and_previous():
     seg = {"n": 10, "r_af_paid": 5, "r_kyc_done": 4, "r_app_done": 4, "r_submitted": 2,
-           "r_approved": 1, "r_disbursed": 0}
+           "r_approved": 1, "r_rfd": 1, "r_disbursed": 0}
     rows = F._funnel_rows([("all", seg)])
-    assert [r["all_n"] for r in rows] == [10, 5, 4, 4, 2, 1, 0]
+    assert [r["all_n"] for r in rows] == [10, 5, 4, 4, 2, 1, 1, 0]
     assert rows[1]["all_pct"] == 50.0 and rows[1]["all_prev"] == 50.0
     assert rows[2]["all_prev"] == 80.0
-    assert rows[6]["all_prev"] == 0.0
+    assert rows[6]["stage"] == "Ready for disbursal" and rows[6]["all_prev"] == 100.0
+    assert rows[7]["all_prev"] == 0.0
     empty = F._funnel_rows([("x", {k: 0 for k in seg})])
     assert empty[0]["x_pct"] is None
 
@@ -38,3 +39,13 @@ def test_lender_reason_key_falls_back_to_journey_reason():
     assert F._lender_reason_key(" ", None) == " "
     assert F._lender_reason_key("bureau", "x") == "bureau"
     assert F._lender_reason_key(None, None) is None
+
+
+def test_rfd_stage_and_reach():
+    assert [k for k, _ in F.STAGES][-3:] == ["approved", "rfd", "disbursed"]
+    assert "c.rfd" in F._reach_expr("approved") and "c.disbursed" in F._reach_expr("rfd")
+    assert "WHEN c.rfd THEN 'Ready for disbursal (RFD)'" in F._stage_expr()
+    from app.services._sql import intel as I
+    sql = I.rfd_sql("f")
+    assert "f.current_step = 'disbursement'" in sql and "NOT COALESCE(f.disbursed, FALSE)" in sql
+    assert "COALESCE(f.af_paid, FALSE)" in sql and "'cancelled'" in sql

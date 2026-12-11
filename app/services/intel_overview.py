@@ -41,22 +41,37 @@ def _daily(f: dict) -> list[dict]:
 
 
 def _needs_counts(f: dict, rules: dict) -> dict:
-    """All-history backlog on the sliced frame, as of now (metrics.py:276-279)."""
-    b = I.Binder()
+    """All-history backlog on the sliced frame (metrics.py:276-279), as of the
+    end of the selected range (E4, 11-Dec-2026; = now when the range ends today).
+    RFD (E2): at the disbursement step, AF paid, not rejected, loan not yet
+    disbursed or cancelled — the admin export's "Ready For Disbursement"."""
+    b = I.Binder({"d1": f["d1"]})
+    A = I.AS_OF
     row = run_query(f"""
         WITH {I.enriched_cte(f, rules, b)},
         _u AS (
-            SELECT FLOOR(EXTRACT(EPOCH FROM now() - signup_at) / 86400) AS age
-            FROM _e WHERE NOT af_paid AND NOT is_direct AND NOT COALESCE(is_rejected, FALSE)
+            SELECT {I.age_days_as_of()} AS age
+            FROM _e WHERE {I.unpaid_lead_as_of()}
         )
         SELECT
             -- flags are nullable in journey_facts (migration 009); NULL = False as in pandas
-            (SELECT COUNT(*) FROM _e WHERE af_paid AND disbursed IS NOT TRUE AND lender_rejected IS NOT TRUE
-                                        AND screening_exit IS NOT TRUE) AS stuck,
+            (SELECT COUNT(*) FROM _e WHERE af_paid AND af_at < {A}
+                                        AND NOT (COALESCE(disbursed, FALSE) AND disbursed_at < {A})
+                                        AND NOT (COALESCE(lender_rejected, FALSE)
+                                                 AND COALESCE(lender_rejected_at, last_activity_at) < {A})
+                                        AND NOT (COALESCE(screening_exit, FALSE) AND last_activity_at < {A})) AS stuck,
+            (SELECT COUNT(*) FROM _e WHERE {I.rfd_sql('_e')}) AS rfd,
             (SELECT COUNT(*) FROM _u WHERE age <= 30) AS inside,
             (SELECT COUNT(*) FROM _u WHERE age >= 25 AND age <= 30) AS near,
             (SELECT COUNT(*) FROM _u WHERE age > 30) AS expired""", b.params)[0]
     return {k: int(v or 0) for k, v in row.items()}
+
+
+def _signup_users(f: dict) -> int:
+    """Distinct users behind the signups in range (E1: one user can start several journeys)."""
+    b = I.Binder(I.base_params(f))
+    return int(run_query(f"""SELECT COUNT(DISTINCT f.user_id) AS n FROM {I.FACTS} f
+        WHERE {I.filters_sql(f, b)} AND {I.in_range('f.signup_at')}""", b.params)[0]["n"] or 0)
 
 
 def _pct1(n, d) -> str:
@@ -70,6 +85,9 @@ def page(f: dict) -> dict:
     a = I.agg(f, rules, with_costs=True, whatsapp_cost=cost)
     daily = _daily(f)
     nd = _needs_counts(f, rules)
+    su = _signup_users(f)
+    wa_ok = I.campaign_import_ok()
+    asof = I.as_of_label(f)
     # Portal order: keys ascending (groupby), then a stable sort by signups.
     by_ch = sorted(sorted(I.breakdown(f, rules, dim), key=lambda x: str(x["name"])), key=lambda x: -x["signups"])
     best = max(by_ch, key=lambda x: x.get("contribution", x["revenue"]) if x else 0, default=None)
@@ -97,27 +115,41 @@ def page(f: dict) -> dict:
             I.kpi("AF paid → disbursed %", a["af_to_disb_period"], "pct",
                   f"{a['disbursed']:,} disbursed ÷ {a['af_paid']:,} AF paid"
                   + (" (same signups)" if f["basis"] == "cohort" else " (same period)")),
+            I.kpi("Ready for disbursal (RFD)", nd["rfd"],
+                  note="now · at the disbursement step, AF paid, loan not yet disbursed"),
             I.kpi("AF → disbursed: fresh | repeat",
                   f"{(a['af_to_disb_period_new'] or 0):.1f}% | {(a['af_to_disb_period_repeat'] or 0):.1f}%", "text",
                   "fresh users | repeat users"),
-            I.kpi("Journeys started", a["signups"], note=f"{a['leads_per_day']:,.0f} a day", group="Volume & conversion"),
+            # E1 (11-Dec-2026): the card is "Signups" again (MIS portal: 1 signup = 1 application journey
+            # started in the range) and its per-day note is signups per day. E3: this group is always on the
+            # signup cohort (journeys started in the range, followed to their outcomes), whatever the basis toggle.
+            I.kpi("Signups", a["signups"],
+                  note=f"{a['leads_per_day']:,.0f} signups a day · {su:,} unique users (signup = journey started)",
+                  group="Volume & conversion (signup cohort — ignores the event/cohort toggle)"),
             I.kpi("Signup → AF", a["signup_to_af"], "pct", "signup cohort"),
             I.kpi("AF → disbursal", a["af_to_disb"], "pct",
                   f"signup cohort · fresh {(a['af_to_disb_new'] or 0):.1f}% | repeat {(a['af_to_disb_repeat'] or 0):.1f}%"),
             I.kpi("Signup → disbursal", a["signup_to_disb"], "pct", "signup cohort"),
             I.kpi("QM commission (net of GST)", a["qm_commission"], "inr", "PF − lender client share", group="Money"),
             I.kpi("Partner AF share", a["partner_share"], "inr", f"{a['eligible_af']:,} eligible · {a['late_af']:,} late"),
-            I.kpi("Direct contribution", a.get("contribution"), "inr", "AF + commission − partner share − direct cost"),
+            # E5c: same formula as the MIS portal (agg): AF ₹ + QM commission (net of GST) − partner AF share
+            # − direct cost, direct cost = WhatsApp campaign cost (when enabled in rules and imported) + per-unit costs
+            I.kpi("Direct contribution", a.get("contribution"), "inr",
+                  "AF + commission (net of GST) − partner share − direct cost"
+                  + (f" · direct cost {I.inr(a.get('direct_cost'))}, of which WhatsApp {I.inr(a.get('whatsapp_cost'))}"
+                     if wa_ok else " · WhatsApp cost NOT loaded yet (campaign import missing) — contribution overstated")),
             I.kpi("Lender rejections", a["lender_rejected"], note=f"{a['screening_exit']:,} QuickMoney screening exits"),
         ],
         "sections": [
             I.chart("lines", "Daily activity (event dates)", "date",
-                    [["signups", "Journeys started"], ["af_paid", "AF paid"], ["disbursed", "Disbursed"]], daily),
+                    [["signups", "Signups"], ["af_paid", "AF paid"], ["disbursed", "Disbursed"]], daily),
             I.lender_split(f, rules),
-            I.table("Needs attention (all history, as of now)",
+            I.table(f"Needs attention (all history, {asof})",
                     [I.col("item", "Item", "text"), I.col("count", "Count"), I.col("note", "Why it matters", "text")], [
                         {"item": "AF paid, not yet decided by lender", "count": nd["stuck"],
                          "note": "paid customers waiting in KYC / lender queue"},
+                        {"item": "Ready for disbursal (RFD, now)", "count": nd["rfd"],
+                         "note": "approved, AF paid, at the disbursement step — loan not yet disbursed"},
                         {"item": "Partner leads unpaid, inside AF window (≤30 d)", "count": nd["inside"],
                          "note": "AF still shareable with the partner"},
                         {"item": "…of which near expiry (day 25–30)", "count": nd["near"],
