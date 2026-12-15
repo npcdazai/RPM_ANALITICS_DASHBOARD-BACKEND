@@ -117,8 +117,41 @@ def age_bucket(days) -> str | None:
     return AGE_BUCKETS[0][0]          # negative (clock skew) = just now
 
 
+# The journey as the product runs it, not as the counts fall (15-Dec-2026).
+# Reading the table top to bottom now follows a customer's path, so a queue
+# building up early is visible next to the step before it. Raw current_step
+# values; anything not listed sorts to the end, largest first, as before.
+JOURNEY_STEP_ORDER = [
+    "login_signup",             # Login / Sign-up
+    "personal_details",         # Basic details
+    "assessment_fee_payment",   # A.F. paid
+    "pan_verification",         # PAN verification
+    "professional_details",     # Professional details
+    "ekyc_ckyc",                # KYC
+    "selfie_match",             # Selfie
+    "address_submission",       # Address
+    "credit_queue",             # Credit queue
+    "loan_application",         # Loan offer
+    "bank_details",             # Bank details
+    "agreement_signing",        # Agreement
+    "consent_signing",          # ... kept separate: the warehouse records
+    "consent_terms",            #     three distinct consent/agreement steps
+    "enach_mandate",            # NACH
+    "pdq_check",                # PDQ check
+    "disbursement",             # Disbursed
+]
+
+
+def step_order_index(label: str) -> int:
+    """Position of a step label in the journey, or 99 for anything unmapped."""
+    return _STEP_ORDER.get(label, 99)
+
+
 def step_label(step: str | None) -> str:
     return (step or "unknown").replace("_", " ").capitalize()
+
+
+_STEP_ORDER = {step_label(k): i for i, k in enumerate(JOURNEY_STEP_ORDER)}
 
 
 # ── aggregates ───────────────────────────────────────────────────────────────
@@ -251,7 +284,9 @@ def page(f: dict) -> dict:
     def total_row(rs):
         return {"name": "Total", **{k: sum(r[k] for r in rs) for k in ("af_not_paid", "af_paid_pending", "rfd", "total")}}
 
-    by_step = breakdown(rows, lambda r: step_label(r["current_step"]))
+    # Journey order, not count order -- same idiom as by_age below.
+    by_step = sorted(breakdown(rows, lambda r: step_label(r["current_step"])),
+                     key=lambda o: step_order_index(o["name"]))
     by_lender = breakdown(rows, lambda r: I.lender_name(r["lender"]))
     by_channel = breakdown(rows, lambda r: r["channel"] or "unknown")
     order = {lab: i for i, (lab, _, _) in enumerate(AGE_BUCKETS)}
