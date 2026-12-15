@@ -55,7 +55,7 @@ _PAGES_BY_MODULE: dict[str, tuple[str, ...]] = {
     "journey":     ("dash.dayfunnel", "dash.funnel_tat", "dash.af", "dash.segments", "dash.repeat",
                     "dash.infunnel"),
     "collections": ("dash.collections", "dash.servicing_collections", "dash.npa", "dash.alloc",
-                    "dash.alloc.edit"),
+                    "dash.alloc.edit", "dash.collections_mis", "dash.collections_mis.edit"),
     "money":       ("dash.economics", "dash.forecast", "dash.expenses.edit"),
     "records":     ("dash.leads", "dash.leads.pii", "dash.standards", "dash.standards.edit",
                     "dash.api", "dash.rules", "dash.rules.edit"),
