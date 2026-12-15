@@ -139,8 +139,16 @@ def days_between(d0: str, d1: str) -> int:
 
 
 def lender_name(full) -> str:
-    """'FINTREE FINANCE PRIVATE LIMITED' -> 'Fintree' (metrics.py:202)."""
-    return str(full).split(" ")[0].title() if full else "No lender"
+    """'FINTREE FINANCE PRIVATE LIMITED' -> 'Fintree' (metrics.py:202).
+
+    15-Dec-2026: two Fintree entities differ only in the legal suffix, so the
+    first word alone names them both and the reader cannot tell the PayDay
+    product from the main one. Those carry an explicit display name.
+    """
+    from app.services import _intel_rules as R   # local: avoids a cycle
+    if not full:
+        return "No lender"
+    return R.with_product(str(full).split(" ")[0].title(), full)
 
 
 # ── Parameter binding ────────────────────────────────────────────────────────

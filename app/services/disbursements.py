@@ -103,6 +103,19 @@ def _in_range(day, d0, d1) -> bool:
     return (d0 is None or day >= d0) and day <= d1
 
 
+def _label_lenders(rows: list[dict]) -> list[dict]:
+    """Add `label` where the raw lender_name does not say which product it is.
+
+    The dropdown keeps filtering on `lender_name` -- the value the API matches
+    -- and only shows `label`, so naming a product cannot break the filter.
+    """
+    out = []
+    for r in rows:
+        name = r.get("lender_name")
+        out.append({**r, "label": R.with_product(name, name) if name else name})
+    return out
+
+
 def _merge_lender_spellings(rows: list[dict]) -> list[dict]:
     """Fold a lender's spellings into one row (15-Dec-2026).
 
@@ -162,7 +175,7 @@ def summary(date_from: str | None = None, date_to: str | None = None,
         {"bucket": b, "count": lookup.get(b, 0)} for b in _BUCKET_ORDER_SUMMARY
     ]
 
-    lender_rows = _merge_lender_spellings(repo.fetch_lender_rollup(d0=d0, d1=d1))
+    lender_rows = _label_lenders(_merge_lender_spellings(repo.fetch_lender_rollup(d0=d0, d1=d1)))
 
     return {
         "total_disbursed": k["total_disb"],

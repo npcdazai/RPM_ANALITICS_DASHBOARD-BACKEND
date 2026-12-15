@@ -46,22 +46,28 @@ logger = logging.getLogger(__name__)
 LENDER_ALIASES: dict[str, str] = {
     "fintree": "FINTREE FINANCE PRIVATE LIMITED",
     "ruloans": "RULOANS FINANCIAL SERVICES P LTD",
-    # 15-Dec-2026: upstream began sending this second legal spelling for
-    # Fintree on 14-Dec (30 loans and climbing, plus 2,084 journey_facts
-    # rows). lending_loans is a synced replica, so rewriting it there is
-    # undone by the next upsert -- the lender is merged on read instead.
-    # Remove this line once the source system sends one spelling.
-    "fintree finance pvt ltd": "FINTREE FINANCE PRIVATE LIMITED",
 }
 
 # Every raw lender_name the warehouse holds for one lender, canonical first.
 # Used to build `lender_name = ANY(...)` filters so a single dropdown entry
 # still matches every spelling behind it.
-LENDER_NAME_VARIANTS: dict[str, tuple[str, ...]] = {
-    "FINTREE FINANCE PRIVATE LIMITED": (
-        "FINTREE FINANCE PRIVATE LIMITED",
-        "FINTREE FINANCE PVT LTD",
-    ),
+#
+# 15-Dec-2026: FINTREE FINANCE PVT LTD was briefly folded into FINTREE
+# FINANCE PRIVATE LIMITED as a spelling variant. It is not one -- it is a
+# separate product: it appeared on 14-Dec, lends over ~19 days against the
+# other's ~32, and the business calls it the PayDay loan. Folding it hid a
+# new product inside an old one, so it is kept apart and labelled instead
+# (LENDER_DISPLAY). Add an entry here only for a genuine duplicate spelling.
+LENDER_NAME_VARIANTS: dict[str, tuple[str, ...]] = {}
+
+# Lenders whose raw name does not say which product it is. The product is
+# stored on its own and appended in brackets by whichever name the caller is
+# already showing -- the short "Fintree" on the intel pages, the full legal
+# name in the disbursements dropdown -- so the bracket reads the same
+# everywhere without hard-coding either form. Display only: filters and
+# grouping still use the raw lender_name.
+LENDER_PRODUCT: dict[str, str] = {
+    "FINTREE FINANCE PVT LTD": "PayDay Loan",
 }
 
 # Mis_portal_manish/intel/rules.py:13-40, verbatim.
@@ -139,6 +145,22 @@ def canonical_lender(name: str | None) -> str | None:
     if first in LENDER_ALIASES and LENDER_ALIASES[first].lower().startswith(low):
         return LENDER_ALIASES[first]
     return raw
+
+
+def lender_product(name: str | None) -> str | None:
+    """The product behind a raw lender_name, when the name does not say.
+
+    Two Fintree entities differ only in the legal suffix and both shorten to
+    "Fintree", so a row gives no clue which product it is."""
+    if name is None:
+        return None
+    return LENDER_PRODUCT.get(str(name).strip())
+
+
+def with_product(base: str, raw: str | None) -> str:
+    """`base` with the product in brackets, when `raw` names one."""
+    product = lender_product(raw)
+    return f"{base} ({product})" if product else base
 
 
 def lender_spellings(name: str | None) -> list[str] | None:
