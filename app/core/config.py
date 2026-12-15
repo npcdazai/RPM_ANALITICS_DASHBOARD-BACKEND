@@ -39,6 +39,20 @@ ROLLUP_DB_PASSWORD = os.getenv("ROLLUP_DB_PASSWORD") or DB_PASSWORD
 # exhausted the replica before.
 DB_MAX_CONNECTIONS = int(os.getenv("DB_MAX_CONNECTIONS", "8"))
 
+# Seconds psycopg2 waits for the TCP connect before giving up. The production
+# defaults (30 read / 15 write) absorb a brief replica hiccup without failing
+# requests. Locally, an unreachable host — IP not whitelisted, VPN down —
+# instead makes every request hang for the full timeout, and the login path
+# connects twice, so a dead DB costs ~75 s per attempt. Set these to 2-3 in a
+# local .env to fail fast.
+DB_CONNECT_TIMEOUT = int(os.getenv("DB_CONNECT_TIMEOUT", "30"))
+DB_WRITE_CONNECT_TIMEOUT = int(os.getenv("DB_WRITE_CONNECT_TIMEOUT", str(min(DB_CONNECT_TIMEOUT, 15))))
+
+# The two auxiliary request-path pools (campaigns, leadops) hit different hosts,
+# so they get their own knobs rather than inheriting the main one.
+CAMPAIGNS_DB_CONNECT_TIMEOUT = int(os.getenv("CAMPAIGNS_DB_CONNECT_TIMEOUT", "15"))
+LEADOPS_CONNECT_TIMEOUT = int(os.getenv("LEADOPS_CONNECT_TIMEOUT", "15"))
+
 if DB_HOST not in ("localhost", "127.0.0.1", "::1") and not os.getenv("ALLOW_REMOTE_DB"):
     # Reaching the replica across the public internet exposes the credentials to
     # the network path and makes every query pay WAN latency. The intended

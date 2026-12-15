@@ -20,6 +20,7 @@ import psycopg2.pool
 
 from app.core.config import (
     CAMPAIGNS_DB_HOST, CAMPAIGNS_DB_PORT, CAMPAIGNS_DB_USER, CAMPAIGNS_DB_PASSWORD, CAMPAIGNS_DB_NAME,
+    CAMPAIGNS_DB_CONNECT_TIMEOUT,
 )
 
 _STATEMENT_TIMEOUT_MS = 60_000
@@ -50,7 +51,7 @@ def _get_pool():
                 _pool = psycopg2.pool.ThreadedConnectionPool(
                     minconn=1, maxconn=2,
                     host=CAMPAIGNS_DB_HOST, port=CAMPAIGNS_DB_PORT, user=CAMPAIGNS_DB_USER,
-                    password=CAMPAIGNS_DB_PASSWORD, dbname=CAMPAIGNS_DB_NAME, connect_timeout=15,
+                    password=CAMPAIGNS_DB_PASSWORD, dbname=CAMPAIGNS_DB_NAME, connect_timeout=CAMPAIGNS_DB_CONNECT_TIMEOUT,
                     options=("-c default_transaction_read_only=on"
                              " -c timezone=Asia/Kolkata"
                              f" -c statement_timeout={_STATEMENT_TIMEOUT_MS}"),

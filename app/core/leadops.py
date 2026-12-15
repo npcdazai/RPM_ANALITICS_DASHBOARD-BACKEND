@@ -16,6 +16,7 @@ import psycopg2.pool
 
 from app.core.config import (
     LEADOPS_HOST, LEADOPS_PORT, LEADOPS_USER, LEADOPS_PASSWORD, LEADOPS_DATABASE,
+    LEADOPS_CONNECT_TIMEOUT,
 )
 
 # The campaign table is small (tens of thousands of rows), so queries are fast;
@@ -53,7 +54,7 @@ def _get_pool():
                     user=LEADOPS_USER,
                     password=LEADOPS_PASSWORD,
                     dbname=LEADOPS_DATABASE,
-                    connect_timeout=15,
+                    connect_timeout=LEADOPS_CONNECT_TIMEOUT,
                     options=(
                         "-c default_transaction_read_only=on"
                         " -c timezone=Asia/Kolkata"

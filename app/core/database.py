@@ -27,6 +27,7 @@ import psycopg2.pool
 from app.core import metrics
 from app.core.config import (
     DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME, DB_MAX_CONNECTIONS,
+    DB_CONNECT_TIMEOUT, DB_WRITE_CONNECT_TIMEOUT,
 )
 
 logger = logging.getLogger("rpm.db")
@@ -121,7 +122,7 @@ def _get_pool():
                 user=DB_USER,
                 password=DB_PASSWORD,
                 dbname=DB_NAME,
-                connect_timeout=30,
+                connect_timeout=DB_CONNECT_TIMEOUT,
                 options=(
                     "-c default_transaction_read_only=on"
                     " -c timezone=Asia/Kolkata"
@@ -183,7 +184,7 @@ def _get_write_pool():
                 user=DB_USER,
                 password=DB_PASSWORD,
                 dbname=DB_NAME,
-                connect_timeout=15,
+                connect_timeout=DB_WRITE_CONNECT_TIMEOUT,
                 options=(
                     " -c timezone=Asia/Kolkata"
                     f" -c statement_timeout={_WRITE_STATEMENT_TIMEOUT_MS}"
