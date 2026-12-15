@@ -61,7 +61,7 @@ def test_disbursed_are_not_still_moving():
     cust = [_c(1, na_disbursed=True), _c(2, na_af_paid=True, na_step="bank_details")]
     _, steps, _, _, live = RP.applied_again_funnel(cust)
     assert live == 1
-    assert steps == [{"step": "Bank details", "n": 1, "pct": 100.0}]
+    assert steps == [{"step": "Bank Details", "n": 1, "pct": 100.0}]
 
 
 def test_step_label_matches_the_in_funnel_page():

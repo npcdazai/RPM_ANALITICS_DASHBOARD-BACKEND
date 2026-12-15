@@ -147,7 +147,38 @@ def step_order_index(label: str) -> int:
     return _STEP_ORDER.get(label, 99)
 
 
+# The product's own wording for each step (15-Dec-2026), so the dashboard
+# reads the way the app and the ops team talk about the journey. Derived
+# titles are kept as the fallback for any step not listed here, which also
+# makes a new step obvious rather than silently mislabelled.
+STEP_LABELS: dict[str, str] = {
+    "login_signup": "Login/Sign-up",
+    "personal_details": "Basic Details",
+    "assessment_fee_payment": "A.F. Paid",
+    "pan_verification": "PAN Verification",
+    "professional_details": "Professional Details",
+    "ekyc_ckyc": "KYC",
+    "selfie_match": "Selfie",
+    "address_submission": "Address",
+    "credit_queue": "Credit Queue",
+    "loan_application": "Loan Offer",
+    "bank_details": "Bank Details",
+    "agreement_signing": "Agreement",
+    # Not in the product's stage list, which shows one "Agreement". The
+    # warehouse records these two separately, so they stay separate rows
+    # next to it rather than being folded in and lost.
+    "consent_signing": "Consent Signing",
+    "consent_terms": "Consent Terms",
+    "enach_mandate": "NACH",
+    "pdq_check": "PDQ Check",
+    "disbursement": "Disbursed",
+}
+
+
 def step_label(step: str | None) -> str:
+    """Display name for a raw current_step."""
+    if step in STEP_LABELS:
+        return STEP_LABELS[step]
     return (step or "unknown").replace("_", " ").capitalize()
 
 

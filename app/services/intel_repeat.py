@@ -191,8 +191,11 @@ def applied_again_funnel(cust: list[dict]) -> tuple[list[dict], list[dict], int,
 
 
 def _step_label(step) -> str:
-    """Same wording as the In-funnel page, so the two agree."""
-    return (step or "unknown").replace("_", " ").capitalize()
+    """The In-funnel page's wording, imported rather than copied so the two
+    pages cannot drift apart. Local import: intel_infunnel is only needed
+    here, and importing it at module load would widen this module's deps."""
+    from app.services.intel_infunnel import step_label
+    return step_label(step)
 
 
 def page(f: dict) -> dict:
