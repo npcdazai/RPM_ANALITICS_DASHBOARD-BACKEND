@@ -13,6 +13,7 @@ inside summary(); /monthly serves a separate repo call so no sharing.
 import datetime
 
 from app.repositories import disbursements as repo
+from app.services import _intel_rules as R
 from app.utils.dates import parse_range
 from app.utils.serializers import serialize_rows as _serialize
 
@@ -35,7 +36,7 @@ def kpis(lender: str | None = None) -> dict:
     ready_by_lender = [
         {"lender_name": r["lender_name"], "cnt": r["cnt"], "amt": float(r["amt"])}
         for r in ready_rows
-        if not lender or r["lender_name"] == lender
+        if not lender or R.canonical_lender(r["lender_name"]) == R.canonical_lender(lender)
     ]
     ready_total_cnt = sum(r["cnt"] for r in ready_by_lender)
     ready_total_amt = sum(r["amt"] for r in ready_by_lender)
@@ -102,6 +103,29 @@ def _in_range(day, d0, d1) -> bool:
     return (d0 is None or day >= d0) and day <= d1
 
 
+def _merge_lender_spellings(rows: list[dict]) -> list[dict]:
+    """Fold a lender's spellings into one row (15-Dec-2026).
+
+    fetch_lender_rollup groups by the raw lender_name, so a lender that
+    reaches the warehouse under two legal forms arrives as two rows -- two
+    entries in the dropdown, each holding part of the lender's numbers.
+    Numeric columns are summed under the canonical name; order is kept so
+    the largest lender stays first."""
+    out: dict[str, dict] = {}
+    for r in rows:
+        name = R.canonical_lender(r.get("lender_name")) or r.get("lender_name")
+        cur = out.get(name)
+        if cur is None:
+            out[name] = {**r, "lender_name": name}
+            continue
+        for k, v in r.items():
+            if k == "lender_name":
+                continue
+            if isinstance(v, (int, float)) and isinstance(cur.get(k), (int, float)):
+                cur[k] = cur[k] + v
+    return list(out.values())
+
+
 def summary(date_from: str | None = None, date_to: str | None = None,
             lender: str | None = None) -> dict:
     """11-Dec-2026: optional IST range [date_from, date_to]. With a range the
@@ -138,7 +162,7 @@ def summary(date_from: str | None = None, date_to: str | None = None,
         {"bucket": b, "count": lookup.get(b, 0)} for b in _BUCKET_ORDER_SUMMARY
     ]
 
-    lender_rows = repo.fetch_lender_rollup(d0=d0, d1=d1)
+    lender_rows = _merge_lender_spellings(repo.fetch_lender_rollup(d0=d0, d1=d1))
 
     return {
         "total_disbursed": k["total_disb"],

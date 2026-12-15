@@ -46,6 +46,22 @@ logger = logging.getLogger(__name__)
 LENDER_ALIASES: dict[str, str] = {
     "fintree": "FINTREE FINANCE PRIVATE LIMITED",
     "ruloans": "RULOANS FINANCIAL SERVICES P LTD",
+    # 15-Dec-2026: upstream began sending this second legal spelling for
+    # Fintree on 14-Dec (30 loans and climbing, plus 2,084 journey_facts
+    # rows). lending_loans is a synced replica, so rewriting it there is
+    # undone by the next upsert -- the lender is merged on read instead.
+    # Remove this line once the source system sends one spelling.
+    "fintree finance pvt ltd": "FINTREE FINANCE PRIVATE LIMITED",
+}
+
+# Every raw lender_name the warehouse holds for one lender, canonical first.
+# Used to build `lender_name = ANY(...)` filters so a single dropdown entry
+# still matches every spelling behind it.
+LENDER_NAME_VARIANTS: dict[str, tuple[str, ...]] = {
+    "FINTREE FINANCE PRIVATE LIMITED": (
+        "FINTREE FINANCE PRIVATE LIMITED",
+        "FINTREE FINANCE PVT LTD",
+    ),
 }
 
 # Mis_portal_manish/intel/rules.py:13-40, verbatim.
@@ -123,6 +139,18 @@ def canonical_lender(name: str | None) -> str | None:
     if first in LENDER_ALIASES and LENDER_ALIASES[first].lower().startswith(low):
         return LENDER_ALIASES[first]
     return raw
+
+
+def lender_spellings(name: str | None) -> list[str] | None:
+    """Every raw lender_name that means `name`, for an `= ANY(...)` filter.
+
+    None (or blank) means no lender filter at all, and is passed through as
+    None so callers can bind a NULL. An unknown name yields just itself, so
+    a lender nobody has mapped still filters to exactly its own rows."""
+    canon = canonical_lender(name)
+    if not canon:
+        return None
+    return list(LENDER_NAME_VARIANTS.get(canon, (canon,)))
 
 
 def _upgrade(live: dict) -> dict:

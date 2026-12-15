@@ -5,11 +5,20 @@ MUST pass canonical YYYY-MM-DD strings. Same pattern as fees.py.
 """
 from app.core.database import run_query
 from app.repositories import rollups
+from app.services import _intel_rules as R
 from app.repositories import _lender_buckets as LB
 from app.services._sql.disbursed import LOAN_STATUS_SQL, completed_disbursal, lender_matches
 
 _DONE = completed_disbursal()   # completed row AND loan active/closed/overdue
 _LENDER = lender_matches()      # bound %(lender)s, NULL = every lender
+
+
+def _names(lender):
+    """Raw lender_name spellings to match, or None for every lender.
+
+    One lender can reach the warehouse under more than one legal spelling
+    (_intel_rules.LENDER_NAME_VARIANTS), so a filter binds a list."""
+    return R.lender_spellings(lender)
 
 
 def _rollup_or_live(rows, sql: str, params: dict | None = None):
@@ -159,19 +168,19 @@ _SQL_KPI_PENDING_APPROVAL = """
     SELECT COUNT(*) AS cnt, COALESCE(SUM(t.principal_amount), 0) AS total
     FROM lending_loans l
     LEFT JOIN lending_loan_terms t ON t.loan_id = l.loan_id
-    WHERE (%(lender)s::text IS NULL OR l.lender_name = %(lender)s) AND l.status IN ('approved', 'bank_verified',
+    WHERE (%(lender_names)s::text[] IS NULL OR l.lender_name = ANY(%(lender_names)s)) AND l.status IN ('approved', 'bank_verified',
                        'agreement_signed', 'auto_debit_setup')
 """
 
 
 def fetch_monthly(lender: str | None = None) -> list[dict]:
     rows = None if _live_only(lender) else rollups.disb_monthly(("cnt", "gross", "net"))
-    return _rollup_or_live(rows, _SQL_MONTHLY, {"lender": lender})
+    return _rollup_or_live(rows, _SQL_MONTHLY, {"lender_names": _names(lender)})
 
 
 def fetch_daily(lender: str | None = None) -> list[dict]:
     rows = None if _live_only(lender) else rollups.disb_daily()
-    return _rollup_or_live(rows, _SQL_DAILY, {"lender": lender})
+    return _rollup_or_live(rows, _SQL_DAILY, {"lender_names": _names(lender)})
 
 
 def fetch_status() -> list[dict]:
@@ -179,28 +188,28 @@ def fetch_status() -> list[dict]:
 
 
 def fetch_ticket_buckets(lender: str | None = None) -> list[dict]:
-    return run_query(_SQL_TICKET_BUCKETS, {"lender": lender})
+    return run_query(_SQL_TICKET_BUCKETS, {"lender_names": _names(lender)})
 
 
 def fetch_ticket_buckets_count_alias(lender: str | None = None) -> list[dict]:
-    return run_query(_SQL_TICKET_BUCKETS_COUNT_ALIAS, {"lender": lender})
+    return run_query(_SQL_TICKET_BUCKETS_COUNT_ALIAS, {"lender_names": _names(lender)})
 
 
 def fetch_ticket_amounts(lender: str | None = None) -> list[dict]:
-    return run_query(_SQL_TICKET_AMOUNTS, {"lender": lender})
+    return run_query(_SQL_TICKET_AMOUNTS, {"lender_names": _names(lender)})
 
 
 def fetch_hourly(lender: str | None = None) -> list[dict]:
-    return run_query(_SQL_HOURLY, {"lender": lender})
+    return run_query(_SQL_HOURLY, {"lender_names": _names(lender)})
 
 
 def fetch_kpi_monthly_agg(lender: str | None = None) -> dict:
     rows = None if _live_only(lender) else rollups.disb_kpi_agg()
-    return _rollup_or_live(rows, _SQL_KPI_MONTHLY_AGG, {"lender": lender})[0]
+    return _rollup_or_live(rows, _SQL_KPI_MONTHLY_AGG, {"lender_names": _names(lender)})[0]
 
 
 def fetch_kpi_pending(lender: str | None = None) -> dict:
-    return run_query(_SQL_KPI_PENDING, {"lender": lender})[0]
+    return run_query(_SQL_KPI_PENDING, {"lender_names": _names(lender)})[0]
 
 
 def fetch_kpi_ready_by_lender() -> list[dict]:
@@ -208,7 +217,7 @@ def fetch_kpi_ready_by_lender() -> list[dict]:
 
 
 def fetch_kpi_pending_approval(lender: str | None = None) -> dict:
-    return run_query(_SQL_KPI_PENDING_APPROVAL, {"lender": lender})[0]
+    return run_query(_SQL_KPI_PENDING_APPROVAL, {"lender_names": _names(lender)})[0]
 
 
 def fetch_range_agg(d0, d1, lender: str | None = None) -> dict:
@@ -220,7 +229,7 @@ def fetch_range_agg(d0, d1, lender: str | None = None) -> dict:
         WHERE {_DONE} AND {_LENDER}
           AND disbursed_at >= (%(d0)s::date)::timestamp AT TIME ZONE 'Asia/Kolkata'
           AND disbursed_at < (%(d1)s::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata'
-    """, {"d0": d0, "d1": d1, "lender": lender})[0]
+    """, {"d0": d0, "d1": d1, "lender_names": _names(lender)})[0]
 
 
 def fetch_lender_rollup(*, d0, d1) -> list[dict]:
@@ -281,11 +290,11 @@ def fetch_status_range(d0, d1, lender: str | None = None) -> list[dict]:
                GROUPING(d.status)                       AS is_subtotal
         FROM lending_loan_disbursements d
         {join} lending_loans l ON l.loan_id = d.loan_id
-        WHERE (%(lender)s::text IS NULL OR l.lender_name = %(lender)s)
+        WHERE (%(lender_names)s::text[] IS NULL OR l.lender_name = ANY(%(lender_names)s))
           AND (d.disbursed_at IS NULL
            OR ((%(d0)s::date IS NULL
                 OR d.disbursed_at >= (%(d0)s::date)::timestamp AT TIME ZONE 'Asia/Kolkata')
                AND d.disbursed_at < (%(d1)s::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata'))
         GROUP BY GROUPING SETS ((d.status, dated), (dated))
         ORDER BY 2 DESC
-    """, {"d0": d0, "d1": d1, "lender": lender})
+    """, {"d0": d0, "d1": d1, "lender_names": _names(lender)})

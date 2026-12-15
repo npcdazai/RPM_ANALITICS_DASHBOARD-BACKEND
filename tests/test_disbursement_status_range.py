@@ -139,9 +139,9 @@ def test_lender_predicate_is_an_exists_on_the_loan_pk():
     multiply rows, so counts and sums stay correct when it is added."""
     from app.services._sql.disbursed import lender_matches
     p = lender_matches("d")
-    assert "%(lender)s::text IS NULL OR EXISTS" in p
+    assert "%(lender_names)s::text[] IS NULL OR EXISTS" in p
     assert "ll_.loan_id = d.loan_id" in p
-    assert "ll_.lender_name = %(lender)s" in p
+    assert "ll_.lender_name = ANY(%(lender_names)s)" in p
 
 
 def test_summary_does_not_filter_the_lenders_dropdown(monkeypatch):

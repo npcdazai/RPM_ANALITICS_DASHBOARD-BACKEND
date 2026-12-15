@@ -136,7 +136,11 @@ def meta_lists() -> dict:
     out = {"channels": [], "families": [], "lenders": []}
     for k, key in (("channel", "channels"), ("family", "families")):
         out[key] = [r["v"] for r in sorted((r for r in rows if r["k"] == k), key=lambda r: (-r["n"], r["v"]))]
-    out["lenders"] = sorted(r["v"] for r in rows if r["k"] == "lender")
+    # 15-Dec-2026: fold a lender's spellings into one slicer value, so the
+    # lender dropdowns and the target grid list each lender once. The
+    # predicate (intel.filters_sql) matches every spelling behind it.
+    out["lenders"] = sorted({R.canonical_lender(r["v"]) or r["v"]
+                             for r in rows if r["k"] == "lender"})
     with _meta_lock:
         _meta_cache.update(at=now, value=out)
     return out

@@ -30,7 +30,7 @@ def completed_disbursal(alias: str = "lending_loan_disbursements") -> str:
     return f"{alias}.status = 'completed' AND {loan_is_disbursed(alias)}"
 
 
-def lender_matches(alias: str = "lending_loan_disbursements", param: str = "lender") -> str:
+def lender_matches(alias: str = "lending_loan_disbursements", param: str = "lender_names") -> str:
     """SQL predicate: the disbursement row `alias` belongs to a loan from the
     bound lender -- or no lender was asked for (15-Dec-2026).
 
@@ -39,8 +39,10 @@ def lender_matches(alias: str = "lending_loan_disbursements", param: str = "lend
     rows, and it leaves each query's FROM clause untouched, so an unfiltered
     call (lender IS NULL) keeps exactly the rows and the plan it had before.
 
-    Names are matched exactly, as they arrive from fetch_lender_rollup.
+    The bound value is the list of raw spellings for one lender
+    (_intel_rules.lender_spellings), not a single name: upstream sends two
+    legal forms for Fintree, and one dropdown entry must match both.
     """
-    return (f"(%({param})s::text IS NULL OR EXISTS ("
+    return (f"(%({param})s::text[] IS NULL OR EXISTS ("
             f"SELECT 1 FROM lending_loans ll_ WHERE ll_.loan_id = {alias}.loan_id "
-            f"AND ll_.lender_name = %({param})s))")
+            f"AND ll_.lender_name = ANY(%({param})s)))")

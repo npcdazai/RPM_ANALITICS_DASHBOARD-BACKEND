@@ -227,6 +227,7 @@ def filters_sql(f: dict, b: Binder, alias: str = "f", lender: bool = True,
                 channel: bool = True) -> str:
     """Global slicers as a predicate. `lender=False` for tables that ignore
     the lender slicer (lender_split)."""
+    from app.services import _intel_rules as R   # local: avoids a cycle
     parts = ["TRUE"]
     if channel and f.get("channel"):
         parts.append(f"{alias}.{dim_col(f)} = {b(f['channel'])}")
@@ -234,7 +235,10 @@ def filters_sql(f: dict, b: Binder, alias: str = "f", lender: bool = True,
         if f["lf"] == "none":
             parts.append(f"{alias}.lender IS NULL")
         else:
-            parts.append(f"{alias}.lender = {b(f['lf'])}")
+            # 15-Dec-2026: one lender can reach journey_facts under more than
+            # one legal spelling, so a single slicer value matches every
+            # spelling behind it (_intel_rules.lender_spellings).
+            parts.append(f"{alias}.lender = ANY({b(R.lender_spellings(f['lf']))})")
     return " AND ".join(parts)
 
 

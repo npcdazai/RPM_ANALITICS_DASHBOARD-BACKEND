@@ -239,4 +239,6 @@ def test_page_sql_and_shape(monkeypatch):
     s = " ".join(sql.split())
     assert "current_step = 'assessment_fee_payment'" in s and "NOT EXISTS (SELECT 1 FROM analytics.journey_facts g" in s
     assert "NOT IN ('active', 'closed', 'overdue')" in s and "DISTINCT ON (c.bucket, c.ckey)" in s
-    assert "2026-12-07" in params.values() and FT in params.values()
+    assert "2026-12-07" in params.values()
+    # 15-Dec-2026: the lender slicer binds every spelling of the lender.
+    assert any(FT in v for v in params.values() if isinstance(v, list))
