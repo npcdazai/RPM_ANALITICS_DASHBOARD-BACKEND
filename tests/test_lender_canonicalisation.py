@@ -75,3 +75,30 @@ def test_merge_keeps_non_numeric_fields_from_the_first_row():
         {"lender_name": VARIANT, "cnt": 2, "note": "drop"},
     ])
     assert merged[0]["note"] == "keep" and merged[0]["cnt"] == 3
+
+
+# ── grouping sites (Lenders page and every lender_split table) ───────────────
+
+def test_canonical_expr_folds_variants_in_sql():
+    """Grouping must fold the spellings IN SQL. grouped() runs finish_agg per
+    group, so its dicts hold derived rates (avg_ticket, af_to_disb %) --
+    adding two finished rows together would be arithmetically wrong."""
+    expr, params = I.canonical_lender_expr("f.lender")
+    assert expr.startswith("CASE WHEN f.lender = ANY(")
+    assert expr.endswith("ELSE f.lender END")
+    assert set(params["_lv0"]) == {CANON, VARIANT}
+    assert params["_lc0"] == CANON
+
+
+def test_canonical_expr_is_a_no_op_without_variants(monkeypatch):
+    """With no multi-spelling lender the SQL and its plan stay untouched."""
+    monkeypatch.setattr(R, "LENDER_NAME_VARIANTS", {CANON: (CANON,)})
+    assert I.canonical_lender_expr("f.lender") == ("f.lender", {})
+
+
+def test_lender_name_collapses_both_spellings():
+    """Why the duplicate mattered: lender_split keys its columns by
+    lender_name(), and both spellings yield 'Fintree'. Two raw rows therefore
+    collided on one dict key and the second silently replaced the first, so
+    the column showed one spelling's numbers rather than the lender's."""
+    assert I.lender_name(CANON) == I.lender_name(VARIANT) == "Fintree"

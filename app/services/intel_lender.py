@@ -16,21 +16,26 @@ def page(f: dict) -> dict:
     dim, dim_label = I.dim_col(f), f.get("dim_label", "Channel")
     fc = {k: v for k, v in f.items() if k != "lf"}           # channel slicer only
 
-    b = I.Binder()
+    # 15-Dec-2026: one lender can reach journey_facts under two legal
+    # spellings, so the picker lists canonical names and every predicate
+    # below matches each spelling behind the chosen one.
+    col_expr, col_params = I.canonical_lender_expr("f.lender")
+    b = I.Binder(dict(col_params))
     lenders = [x["lender"] for x in run_query(
-        f"SELECT DISTINCT f.lender FROM {I.FACTS} f WHERE f.lender IS NOT NULL AND "
+        f"SELECT DISTINCT {col_expr} AS lender FROM {I.FACTS} f WHERE f.lender IS NOT NULL AND "
         f"{I.filters_sql(fc, b)} ORDER BY 1", b.params)]
     L = f.get("lf") if f.get("lf") in lenders else (lenders[0] if lenders else None)
+    L_NAMES = R.lender_spellings(L)
 
-    b = I.Binder({**I.base_params(f), "L": L})
+    b = I.Binder({**I.base_params(f), "L": L_NAMES})
     grp = run_query(f"""
         SELECT f.{dim} AS name,
                COUNT(*) AS signups,
-               COUNT(*) FILTER (WHERE f.lender = %(L)s AND f.af_paid)         AS af,
-               COUNT(*) FILTER (WHERE f.lender = %(L)s AND f.submitted)       AS submitted,
-               COUNT(*) FILTER (WHERE f.lender = %(L)s AND f.disbursed)       AS disbursed,
-               COUNT(*) FILTER (WHERE f.lender = %(L)s AND f.lender_rejected) AS rejected,
-               COALESCE(SUM(f.principal_amount) FILTER (WHERE f.lender = %(L)s AND f.disbursed), 0) AS amount
+               COUNT(*) FILTER (WHERE f.lender = ANY(%(L)s) AND f.af_paid)         AS af,
+               COUNT(*) FILTER (WHERE f.lender = ANY(%(L)s) AND f.submitted)       AS submitted,
+               COUNT(*) FILTER (WHERE f.lender = ANY(%(L)s) AND f.disbursed)       AS disbursed,
+               COUNT(*) FILTER (WHERE f.lender = ANY(%(L)s) AND f.lender_rejected) AS rejected,
+               COALESCE(SUM(f.principal_amount) FILTER (WHERE f.lender = ANY(%(L)s) AND f.disbursed), 0) AS amount
         FROM {I.FACTS} f
         WHERE {I.filters_sql(fc, b)} AND {I.in_range('f.signup_at')} AND f.{dim} IS NOT NULL
         GROUP BY 1 ORDER BY 1""", b.params)
@@ -67,12 +72,12 @@ def page(f: dict) -> dict:
     T["af_disb"], T["ats"] = I.r(T["disbursed"], T["af"]), (T["amount"] / T["disbursed"] if T["disbursed"] else None)
     fit = top[0] if top else None
 
-    b = I.Binder({**I.base_params(f), "L": L})
+    b = I.Binder({**I.base_params(f), "L": L_NAMES})
     reasons = run_query(f"""
         SELECT LEFT(COALESCE(f.lender_rejection_reason, '(no reason recorded)'), 90) AS reason, COUNT(*) AS n
         FROM {I.FACTS} f
         WHERE {I.filters_sql(fc, b)} AND {I.in_range('f.signup_at')}
-          AND f.lender = %(L)s AND f.lender_rejected
+          AND f.lender = ANY(%(L)s) AND f.lender_rejected
         GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 10""", b.params)
 
     short = (L or "").split(" ")[0]

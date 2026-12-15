@@ -544,19 +544,46 @@ LENDER_METRICS = [("signups", "Journeys started", "int"), ("af_paid", "AF paid",
                   ("qm_commission", "QM commission ₹", "inr")]
 
 
+def canonical_lender_expr(col: str = "lender") -> tuple[str, dict]:
+    """(SQL expression, params) folding a lender's spellings onto one name.
+
+    15-Dec-2026. Grouping must happen on the canonical name IN SQL, not by
+    merging finished rows afterwards: grouped() runs finish_agg per group, so
+    its dicts already hold derived rates (avg_ticket, af_to_disb %), and
+    adding those together would be wrong. Aggregating once over both
+    spellings keeps every derived measure correct.
+
+    Returns (col, {}) unchanged when no lender has a second spelling, so the
+    SQL and its plan are untouched in the normal case."""
+    from app.services import _intel_rules as R   # local: avoids a cycle
+    whens, params = [], {}
+    for i, (canon, spellings) in enumerate(R.LENDER_NAME_VARIANTS.items()):
+        if len(spellings) < 2:
+            continue
+        params[f"_lv{i}"] = list(spellings)
+        params[f"_lc{i}"] = canon
+        whens.append(f"WHEN {col} = ANY(%(_lv{i})s) THEN %(_lc{i})s")
+    if not whens:
+        return col, {}
+    return "CASE " + " ".join(whens) + f" ELSE {col} END", params
+
+
 def lender_split(f: dict, rules: dict, title: str | None = None, metrics=None, basis: str | None = None,
                  d0: str | None = None, d1: str | None = None, note: str = "") -> dict:
     """lender_split (metrics.py:213): one row per metric, one column per lender
     + Overall. Ignores the lender slicer; Overall includes journeys with no
     lender assigned yet."""
-    groups = dict(grouped(f, rules, "lender", d0=d0, d1=d1, basis=basis, lender_filter=False))
+    key_expr, key_params = canonical_lender_expr("lender")
+    groups = dict(grouped(f, rules, key_expr, d0=d0, d1=d1, basis=basis, lender_filter=False,
+                          extra_params=key_params))
     overall = agg(f, rules, d0=d0, d1=d1, basis=basis, lender_filter=False)
     # Columns = every lender of the channel-sliced data, any date (portal
     # metrics.py:218), so a lender with nothing in range shows zeros.
-    b = Binder()
+    b = Binder(dict(key_params))
     # Sorted in Python (portal: sorted(unique)); SQL ORDER BY follows the DB collation.
+    col_expr, _ = canonical_lender_expr("f.lender")
     lenders = sorted(x["lender"] for x in run_query(
-        f"SELECT DISTINCT f.lender FROM {FACTS} f WHERE f.lender IS NOT NULL AND "
+        f"SELECT DISTINCT {col_expr} AS lender FROM {FACTS} f WHERE f.lender IS NOT NULL AND "
         f"{filters_sql(f, b, 'f', lender=False)}", b.params))
     zero = finish_agg({}, d0 or f["d0"], d1 or f["d1"])
     named = {lender_name(L): groups.get(L, zero) for L in lenders}
@@ -570,5 +597,7 @@ def lender_split(f: dict, rules: dict, title: str | None = None, metrics=None, b
 
 
 def lender_list() -> list[str]:
-    rows = run_query(f"SELECT DISTINCT lender FROM {FACTS} WHERE lender IS NOT NULL")
+    expr, params = canonical_lender_expr("lender")
+    rows = run_query(f"SELECT DISTINCT {expr} AS lender FROM {FACTS} WHERE lender IS NOT NULL",
+                     params or None)
     return sorted(r_["lender"] for r_ in rows)
