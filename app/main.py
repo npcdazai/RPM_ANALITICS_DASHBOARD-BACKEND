@@ -7,6 +7,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from app.routers import overview, funnel, utm, dropoff, credit, bre, signups, kyc, fees, disbursements, repayments, rejections, campaign
 from app.routers import kpis
+from app.routers import collections_mis
 from app.routers import admin_permissions, auth, auth_admin, auth_permissions, auth_roles, events, executive_overview
 from app.routers import (
     intel_book, intel_campaigns, intel_core, intel_exports, intel_funnel, intel_ops, intel_period,
@@ -141,6 +142,9 @@ for _router, _prefix, _tag, _perm in (
     (campaign.router, "/api/campaign", "Campaign", "dash.campaign"),
     (repayments.router, "/api/repayments", "Repayments", "dash.repayments"),
     (kpis.router, "/api/kpis", "KPIs", "dash.overview"),   # Overview cards -> KPI detail -> drill-down
+    # Collections MIS (port of the MIS portal's /quickmoney/collections, QuickMoney only). The NPA ledger
+    # write adds dash.collections_mis.edit inside the router.
+    (collections_mis.router, "/api/collections-mis", "Collections MIS", "dash.collections_mis"),
 ):
     app.include_router(_router, prefix=_prefix, tags=[_tag], dependencies=_page(_perm))
 # Overview checks per route: /hourly-fees is shared with the Fees page.

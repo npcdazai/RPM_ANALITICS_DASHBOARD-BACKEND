@@ -49,6 +49,7 @@ migration is reverted — write `NNN_revert_…sql` instead. Each file carries a
 | 012 | Lending Intelligence config tables in `qcm` (day-wise targets, upload log, expenses, collection allocations) | **Written, not applied.** Then run `python -m scripts.import_intel_config --src … --apply` once. From then on `qcm` is authoritative: the portal must stop editing rules or read `qcm` |
 | 013 | `analytics.journey_facts` extended columns, `analytics.loan_book`, `analytics.loan_payments`, `analytics.campaign_touches`, `analytics.campaign_daily`, `analytics.try_date()` | **Written, not applied.** Apply after 009/010, deploy the new worker, then FULL backfill (`python -m app.workers.rollup backfill`) |
 | 014 | Partial event-date indexes for daily Intel submitted, approved, rejected and screening scans | **Applied 2026-11-24** to the configured backend database. Depends on 013; created concurrently. |
+| 021 | Collections MIS: `dash.collections_mis` (+ `.edit`) permissions with default grants, and `qcm.collections_npa_ledger` (NPA already paid entries) | **Written, not applied.** Additive. Until applied the Collections MIS page returns 403 and the ledger is empty |
 
 ## Backend behavior before vs after each migration
 
