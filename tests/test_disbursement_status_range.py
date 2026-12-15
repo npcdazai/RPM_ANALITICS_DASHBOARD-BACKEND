@@ -21,7 +21,8 @@ def _rows(completed=10, completed_cust=9, counted=10, pending=4, pending_cust=4)
 @pytest.fixture
 def stub(monkeypatch):
     def _apply(rows):
-        monkeypatch.setattr(svc.repo, "fetch_status_range", lambda d0, d1: rows)
+        monkeypatch.setattr(svc.repo, "fetch_status_range",
+                            lambda d0, d1, lender=None: rows)
     return _apply
 
 
@@ -89,3 +90,33 @@ def test_legacy_status_endpoint_is_untouched():
     """/status must keep its all-history, rows-only shape."""
     import inspect
     assert "fetch_status()" in inspect.getsource(svc.status_breakdown)
+
+
+def test_lender_is_passed_through_and_echoed(monkeypatch):
+    """The dropdown sends the exact lender_name from /summary's `lenders`."""
+    seen = {}
+
+    def fake(d0, d1, lender=None):
+        seen["lender"] = lender
+        return _rows()
+
+    monkeypatch.setattr(svc.repo, "fetch_status_range", fake)
+    out = svc.status_breakdown_range("2026-12-01", "2026-12-15", "FINTREE FINANCE PVT LTD")
+    assert seen["lender"] == "FINTREE FINANCE PVT LTD"
+    assert out["lender"] == "FINTREE FINANCE PVT LTD"
+
+
+@pytest.mark.parametrize("value", [None, "", "   "])
+def test_blank_lender_means_every_lender(monkeypatch, value):
+    """'All Partners' sends nothing; whitespace must not become a filter that
+    matches no lender and silently empties the page."""
+    seen = {}
+
+    def fake(d0, d1, lender=None):
+        seen["lender"] = lender
+        return _rows()
+
+    monkeypatch.setattr(svc.repo, "fetch_status_range", fake)
+    out = svc.status_breakdown_range("2026-12-01", "2026-12-15", value)
+    assert seen["lender"] is None
+    assert out["lender"] is None

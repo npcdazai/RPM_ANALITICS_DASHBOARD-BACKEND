@@ -153,7 +153,8 @@ def _pct(n, d):
     return None if not d else round(100.0 * float(n or 0) / float(d), 2)
 
 
-def status_breakdown_range(date_from: str | None = None, date_to: str | None = None) -> dict:
+def status_breakdown_range(date_from: str | None = None, date_to: str | None = None,
+                           lender: str | None = None) -> dict:
     """Status breakdown for an IST range, with application AND customer counts.
 
     15-Dec-2026. /status (unfiltered, all history, rows only) is unchanged and
@@ -168,12 +169,16 @@ def status_breakdown_range(date_from: str | None = None, date_to: str | None = N
     for pending / ready / pending-approval. Mixing them into the range would
     silently inflate any range a caller picked.
 
+    `lender` (optional) matches lending_loans.lender_name exactly, as the
+    names arrive in /summary's `lenders` list. Unset = every lender.
+
     `customers` is a DISTINCT count per status and is NOT summed across
     statuses: the totals carry their own distinct count from the same scan,
     because one customer can hold both a completed and a pending loan.
     """
     d0, d1 = parse_range(date_from, date_to)
-    rows = _serialize(repo.fetch_status_range(d0, d1))
+    lender = (lender or "").strip() or None
+    rows = _serialize(repo.fetch_status_range(d0, d1, lender))
 
     def _shape(r, denom_apps, denom_cust):
         return {"status": r["status"], "applications": int(r["applications"]),
@@ -204,6 +209,7 @@ def status_breakdown_range(date_from: str | None = None, date_to: str | None = N
     in_range, backlog = out[True], out[False]
     return {
         "range": {"from": d0.isoformat() if d0 else None, "to": d1.isoformat()},
+        "lender": lender,
         "basis": "disbursed_at (IST day). Rows without disbursed_at are reported "
                  "under `backlog` and are point-in-time, not range-filtered.",
         "rows": in_range["rows"],

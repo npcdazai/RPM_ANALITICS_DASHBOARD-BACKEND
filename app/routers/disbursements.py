@@ -57,7 +57,8 @@ def status_breakdown():
 
 
 @router.get("/status-range")
-def status_breakdown_range(date_from: str | None = Query(None), date_to: str | None = Query(None)):
+def status_breakdown_range(date_from: str | None = Query(None), date_to: str | None = Query(None),
+                           lender: str | None = Query(None)):
     """Status breakdown over an optional IST range, with application AND
     distinct-customer counts per status.
 
@@ -67,8 +68,8 @@ def status_breakdown_range(date_from: str | None = Query(None), date_to: str | N
     `backlog` as point-in-time counts, not range-filtered.
     """
     svc.parse_range(date_from, date_to)   # 400 before caching a bad key
-    return cached_endpoint(f"disbursements_status_range:{date_from}:{date_to}",
-                           lambda: svc.status_breakdown_range(date_from, date_to))
+    return cached_endpoint(f"disbursements_status_range:{date_from}:{date_to}:{lender}",
+                           lambda: svc.status_breakdown_range(date_from, date_to, lender))
 
 
 @router.get("/ticket-amounts")

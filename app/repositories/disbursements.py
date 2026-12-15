@@ -235,7 +235,7 @@ def fetch_lender_rollup(*, d0, d1) -> list[dict]:
 
 
 
-def fetch_status_range(d0, d1) -> list[dict]:
+def fetch_status_range(d0, d1, lender: str | None = None) -> list[dict]:
     """Status breakdown over an IST range, with application and customer counts.
 
     Date basis mirrors fetch_range_agg: a row is in range when its own
@@ -251,6 +251,8 @@ def fetch_status_range(d0, d1) -> list[dict]:
     One row per loan (loan_id is the PK), so `applications` counts loans and
     `customers` counts the distinct borrowers behind them.
     """
+    # A lender filter needs the loan row, so the join stops being optional.
+    join = "JOIN" if lender else "LEFT JOIN"
     return run_query(f"""
         SELECT d.status                                 AS status,
                COUNT(*)                                 AS applications,
@@ -265,11 +267,12 @@ def fetch_status_range(d0, d1) -> list[dict]:
                (d.disbursed_at IS NOT NULL)             AS dated,
                GROUPING(d.status)                       AS is_subtotal
         FROM lending_loan_disbursements d
-        LEFT JOIN lending_loans l ON l.loan_id = d.loan_id
-        WHERE d.disbursed_at IS NULL
+        {join} lending_loans l ON l.loan_id = d.loan_id
+        WHERE (%(lender)s::text IS NULL OR l.lender_name = %(lender)s)
+          AND (d.disbursed_at IS NULL
            OR ((%(d0)s::date IS NULL
                 OR d.disbursed_at >= (%(d0)s::date)::timestamp AT TIME ZONE 'Asia/Kolkata')
-               AND d.disbursed_at < (%(d1)s::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata')
+               AND d.disbursed_at < (%(d1)s::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata'))
         GROUP BY GROUPING SETS ((d.status, dated), (dated))
         ORDER BY 2 DESC
-    """, {"d0": d0, "d1": d1})
+    """, {"d0": d0, "d1": d1, "lender": lender})
