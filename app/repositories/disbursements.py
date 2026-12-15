@@ -257,6 +257,17 @@ def fetch_lender_rollup(*, d0, d1) -> list[dict]:
 
 
 
+def fetch_signups_total() -> int | None:
+    """All-time sign-ups, from the rollup every other page reads.
+
+    None when the rollup is not ready, so the caller can hide the figure
+    rather than show a wrong one. Not lender-aware: a sign-up carries no
+    lender -- one is only assigned later in the journey -- so this is the
+    platform total whatever the lender filter says.
+    """
+    return rollups.signups_count(None, None)
+
+
 def fetch_status_range(d0, d1, lender: str | None = None) -> list[dict]:
     """Status breakdown over an IST range, with application and customer counts.
 

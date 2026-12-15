@@ -150,6 +150,7 @@ def test_summary_does_not_filter_the_lenders_dropdown(monkeypatch):
     from app.repositories import disbursements as drepo
     every = [{"lender_name": "A"}, {"lender_name": "B"}]
     monkeypatch.setattr(svc, "kpis", lambda *a, **k: {
+        "signups": 10, "signup_to_disb_pct": 10.0,
         "total_disb": 1, "total_gross": 1.0, "total_net": 1.0, "avg_ticket": 1,
         "pending_cnt": 0, "pending_amt": 0.0, "ready_cnt": 0, "ready_amt": 0.0,
         "ready_by_lender": [], "pending_approval_cnt": 0, "pending_approval_amt": 0.0})
@@ -170,3 +171,54 @@ def test_ready_by_lender_is_filtered_on_rows(monkeypatch):
     monkeypatch.setattr(drepo, "fetch_kpi_pending_approval", lambda *a, **k: {"cnt": 0, "total": 0})
     assert svc.kpis("A")["ready_cnt"] == 3
     assert svc.kpis(None)["ready_cnt"] == 8
+
+
+# ── sign-up KPI (15-Dec-2026) ────────────────────────────────────────────────
+
+def test_signup_conversion_is_disbursals_over_signups(monkeypatch):
+    from app.repositories import disbursements as drepo
+    monkeypatch.setattr(drepo, "fetch_signups_total", lambda: 1000)
+    monkeypatch.setattr(drepo, "fetch_kpi_monthly_agg", lambda *a, **k: {"cnt": 25, "gross": 1, "net": 1})
+    monkeypatch.setattr(drepo, "fetch_kpi_pending", lambda *a, **k: {"cnt": 0, "total": 0})
+    monkeypatch.setattr(drepo, "fetch_kpi_ready_by_lender", lambda: [])
+    monkeypatch.setattr(drepo, "fetch_kpi_pending_approval", lambda *a, **k: {"cnt": 0, "total": 0})
+    k = svc.kpis()
+    assert k["signups"] == 1000
+    assert k["signup_to_disb_pct"] == 2.5
+
+
+def test_no_rollup_means_no_figure_rather_than_a_wrong_one(monkeypatch):
+    """signups_count returns None when the rollup is not ready. The card must
+    show nothing, not a conversion computed against a missing denominator."""
+    from app.repositories import disbursements as drepo
+    monkeypatch.setattr(drepo, "fetch_signups_total", lambda: None)
+    monkeypatch.setattr(drepo, "fetch_kpi_monthly_agg", lambda *a, **k: {"cnt": 25, "gross": 1, "net": 1})
+    monkeypatch.setattr(drepo, "fetch_kpi_pending", lambda *a, **k: {"cnt": 0, "total": 0})
+    monkeypatch.setattr(drepo, "fetch_kpi_ready_by_lender", lambda: [])
+    monkeypatch.setattr(drepo, "fetch_kpi_pending_approval", lambda *a, **k: {"cnt": 0, "total": 0})
+    k = svc.kpis()
+    assert k["signups"] is None and k["signup_to_disb_pct"] is None
+
+
+def test_zero_signups_does_not_divide_by_zero(monkeypatch):
+    from app.repositories import disbursements as drepo
+    monkeypatch.setattr(drepo, "fetch_signups_total", lambda: 0)
+    monkeypatch.setattr(drepo, "fetch_kpi_monthly_agg", lambda *a, **k: {"cnt": 0, "gross": 0, "net": 0})
+    monkeypatch.setattr(drepo, "fetch_kpi_pending", lambda *a, **k: {"cnt": 0, "total": 0})
+    monkeypatch.setattr(drepo, "fetch_kpi_ready_by_lender", lambda: [])
+    monkeypatch.setattr(drepo, "fetch_kpi_pending_approval", lambda *a, **k: {"cnt": 0, "total": 0})
+    assert svc.kpis()["signup_to_disb_pct"] is None
+
+
+def test_signups_ignore_the_lender_filter(monkeypatch):
+    """A sign-up carries no lender, so the denominator cannot narrow. The
+    card says so; this pins that it does not silently change."""
+    from app.repositories import disbursements as drepo
+    seen = []
+    monkeypatch.setattr(drepo, "fetch_signups_total", lambda: (seen.append(1), 500)[1])
+    monkeypatch.setattr(drepo, "fetch_kpi_monthly_agg", lambda *a, **k: {"cnt": 5, "gross": 1, "net": 1})
+    monkeypatch.setattr(drepo, "fetch_kpi_pending", lambda *a, **k: {"cnt": 0, "total": 0})
+    monkeypatch.setattr(drepo, "fetch_kpi_ready_by_lender", lambda: [])
+    monkeypatch.setattr(drepo, "fetch_kpi_pending_approval", lambda *a, **k: {"cnt": 0, "total": 0})
+    assert svc.kpis("FINTREE FINANCE PVT LTD")["signups"] == 500
+    assert svc.kpis(None)["signups"] == 500

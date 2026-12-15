@@ -41,12 +41,20 @@ def kpis(lender: str | None = None) -> dict:
     ready_total_cnt = sum(r["cnt"] for r in ready_by_lender)
     ready_total_amt = sum(r["amt"] for r in ready_by_lender)
 
+    signups = repo.fetch_signups_total()
+
     total_disb = monthly_agg["cnt"]
     total_gross = float(monthly_agg["gross"])
     total_net = float(monthly_agg["net"])
     avg_ticket = total_gross / total_disb if total_disb > 0 else 0
 
     return {
+        "signups": signups,
+        # Disbursals per sign-up. Both all-time. The numerator counts loans and
+        # the denominator people, so it reads "disbursals per sign-up", not
+        # "share of people who got one" -- a customer can take more than one.
+        # It is also platform-wide on the denominator: sign-ups carry no lender.
+        "signup_to_disb_pct": _pct(total_disb, signups) if signups else None,
         "total_disb": total_disb,
         "total_gross": total_gross,
         "total_net": total_net,
@@ -178,6 +186,8 @@ def summary(date_from: str | None = None, date_to: str | None = None,
     lender_rows = _label_lenders(_merge_lender_spellings(repo.fetch_lender_rollup(d0=d0, d1=d1)))
 
     return {
+        "signups": k["signups"],
+        "signup_to_disbursed_pct": k["signup_to_disb_pct"],
         "total_disbursed": k["total_disb"],
         "total_gross": k["total_gross"],
         "total_net": k["total_net"],

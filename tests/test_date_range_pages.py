@@ -92,7 +92,8 @@ def test_fees_summary_range(monkeypatch):
 
 
 def test_disb_summary_range(monkeypatch):
-    monkeypatch.setattr(dsvc, "kpis", lambda *a, **k: {"total_disb": 999, "total_gross": 1, "total_net": 1, "avg_ticket": 1,
+    monkeypatch.setattr(dsvc, "kpis", lambda *a, **k: {"signups": 1000, "signup_to_disb_pct": 99.9,
+                                               "total_disb": 999, "total_gross": 1, "total_net": 1, "avg_ticket": 1,
                                                "pending_cnt": 0, "pending_amt": 0, "ready_cnt": 0, "ready_amt": 0,
                                                "ready_by_lender": [], "pending_approval_cnt": 0,
                                                "pending_approval_amt": 0})
