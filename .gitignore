@@ -17,3 +17,8 @@ __pycache__/
 *.py[cod]
 .venv/
 venv/
+
+# env backups and variants (secrets) - added 15-Dec-2026
+.env.*
+!.env.example
+.env.bak*
