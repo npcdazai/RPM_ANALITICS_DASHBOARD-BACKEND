@@ -26,7 +26,7 @@ def _fetch(f: dict) -> list[dict]:
     b = I.Binder(I.base_params(f))
     return run_query(f"""
         WITH {_sel_sql(f, b)}
-        SELECT s.*, nl.disbursed_at AS new_loan_at, nl.principal_amount AS new_amount, nl.lender AS new_lender,
+        SELECT s.*, na.*, nl.disbursed_at AS new_loan_at, nl.principal_amount AS new_amount, nl.lender AS new_lender,
                (nl.journey_id IS NOT NULL OR EXISTS (
                     SELECT 1 FROM {I.FACTS} a WHERE a.user_id = s.user_id AND a.signup_at > s.closed_at
                )) AS applied_again
@@ -37,6 +37,25 @@ def _fetch(f: dict) -> list[dict]:
             WHERE a.user_id = s.user_id AND a.disbursed AND a.disbursed_at > s.closed_at
             ORDER BY a.disbursed_at LIMIT 1
         ) nl ON TRUE
+        LEFT JOIN LATERAL (
+            -- 15-Dec-2026: the customer's LATEST journey started after this
+            -- repayment -- where they stand now. Not the first: someone who
+            -- applied, dropped out and applied again is at the newer attempt.
+            -- Flags are nullable in journey_facts (migration 009), so each is
+            -- COALESCEd; a plain NOT would drop those rows (DEFINITIONS.md).
+            SELECT a.journey_id                           AS na_journey_id,
+                   a.current_step                         AS na_step,
+                   COALESCE(a.af_paid, FALSE)             AS na_af_paid,
+                   COALESCE(a.kyc_done, FALSE)            AS na_kyc_done,
+                   COALESCE(a.app_done, FALSE)            AS na_app_done,
+                   COALESCE(a.submitted, FALSE)           AS na_submitted,
+                   COALESCE(a.approved, FALSE)            AS na_approved,
+                   COALESCE(a.disbursed, FALSE)           AS na_disbursed,
+                   COALESCE(a.lender_rejected, FALSE)     AS na_rejected
+            FROM {I.FACTS} a
+            WHERE a.user_id = s.user_id AND a.signup_at > s.closed_at
+            ORDER BY a.signup_at DESC LIMIT 1
+        ) na ON TRUE
         ORDER BY s.closed_at, s.journey_id""", b.params)
 
 
@@ -110,6 +129,72 @@ def _mean(vals):
     return sum(vals) / len(vals) if vals else None
 
 
+# ── "Applied again" funnel (15-Dec-2026) ────────────────────────────────────
+# Of the customers who repaid in the period and then started a NEW journey:
+# how far has that journey reached, and for the ones still moving, which page
+# are they sitting on? Counted over the deduplicated customer list, so a
+# customer appears once however many loans they repaid in the range.
+
+# Forward order, as the journey runs. Signup is implicit: they started one.
+_APPLIED_FORWARD = [("na_af_paid", "AF paid"), ("na_kyc_done", "KYC complete"),
+                    ("na_app_done", "Loan application"), ("na_submitted", "Sent to lender"),
+                    ("na_approved", "Lender approved"), ("na_disbursed", "Disbursed")]
+
+
+def _reached(c: dict, i: int) -> bool:
+    """Reached stage i = that flag, or any later one.
+
+    The same rule as the Funnel page (intel_funnel._reach_expr). The flags are
+    not strictly cumulative -- journeys reach 'Sent to lender' without
+    app_done set -- so counting a flag on its own produces a funnel that goes
+    UP in the middle (measured: 2,824 at Loan application against 4,681 at
+    Sent to lender). Reading a later stage as proof of the earlier one keeps
+    the line monotonic and matches what the Funnel page reports.
+    """
+    return any(c.get(k) for k, _ in _APPLIED_FORWARD[i:])
+
+
+def _applied_stage(c: dict) -> str:
+    """The furthest stage the customer's newest journey reached."""
+    for k, label in reversed(_APPLIED_FORWARD):
+        if c.get(k):
+            return label
+    return "Signed up again"
+
+
+def applied_again_funnel(cust: list[dict]) -> tuple[list[dict], list[dict], int, int, int]:
+    """(funnel rows, current-page rows, applied-again count, rejected, still live).
+
+    Counted over the deduplicated customer list, so one customer appears once
+    however many loans they repaid in the range. Drop is against the line
+    above; a lender-rejected journey is counted at the stage it reached and
+    reported separately rather than as "still in the funnel".
+    """
+    applied = [c for c in cust if c.get("applied_again") and c.get("na_journey_id") is not None]
+    n = len(applied)
+    rows = [{"stage": "Signed up again", "n": n, "pct": I.r(n, n) if n else None,
+             "drop": None, "drop_pct": None}]
+    for i, (_, label) in enumerate(_APPLIED_FORWARD):
+        reached = sum(1 for c in applied if _reached(c, i))
+        prev = rows[-1]["n"]
+        rows.append({"stage": label, "n": reached, "pct": I.r(reached, n),
+                     "drop": prev - reached, "drop_pct": I.r(prev - reached, prev)})
+    rejected = sum(1 for c in applied if c.get("na_rejected"))
+    # Still moving: not disbursed, not rejected -- these have a page to be on.
+    live = [c for c in applied if not c.get("na_disbursed") and not c.get("na_rejected")]
+    by_step: dict = {}
+    for c in live:
+        by_step[c.get("na_step")] = by_step.get(c.get("na_step"), 0) + 1
+    steps = [{"step": _step_label(k), "n": v, "pct": I.r(v, len(live))}
+             for k, v in sorted(by_step.items(), key=lambda kv: (-kv[1], str(kv[0])))]
+    return rows, steps, n, rejected, len(live)
+
+
+def _step_label(step) -> str:
+    """Same wording as the In-funnel page, so the two agree."""
+    return (step or "unknown").replace("_", " ").capitalize()
+
+
 def page(f: dict) -> dict:
     sel = _fetch(f)
     for x in sel:
@@ -156,6 +241,7 @@ def page(f: dict) -> dict:
         by_l.append({"name": Ln if Ln == "Overall" else I.lender_name(Ln), "repaid": len(g), "repeated": n_rep,
                      "repeat_pct": I.r(n_rep, len(g)), "same_lender": same})
 
+    af_rows, af_steps, af_n, af_rej, af_live = applied_again_funnel(cust)
     first = _detail_first_page(cust, PG.PageReq(sort=DETAIL_SPEC.default_sort, dir=DETAIL_SPEC.default_dir))
     rc = [I.col("date", "Date (repayment)", "text"), I.col("repaid", "Repaid"),
           I.col("applied_again", "Applied again"), I.col("applied_pct", "Applied again %", "pct"),
@@ -168,12 +254,28 @@ def page(f: dict) -> dict:
             I.kpi("Took a loan again", T["repeated"], note=f"{T['repeat_pct'] or 0:.1f}% of repaid customers"),
             I.kpi("Applied again", T["applied_again"], note="new application after repaying (incl. not yet disbursed)"),
             I.kpi("Avg days to new loan", T["avg_days"], "days"),
+            I.kpi("Applied again: still moving", af_live,
+                  note=f"neither disbursed nor rejected, of {af_n:,} who applied again"),
         ],
         "sections": [
             I.table("Day-wise: repaid vs repeated (date = repayment date)", rc, rows, total=I.clean([T])[0],
                     note="Repaid = distinct customers whose loan was closed (fully repaid) that day. Repeated = of "
                          "those, customers with a NEW loan disbursed after that repayment (any lender, up to now). "
                          "Recent days can still grow."),
+            I.table(f"Applied again \u2014 where they are now ({af_n:,} customers)",
+                    [I.col("stage", "Stage", "text"), I.col("n", "Customers"),
+                     I.col("pct", "% of applied again", "pct"), I.col("drop", "Dropped here"),
+                     I.col("drop_pct", "Drop-off %", "pct")], af_rows,
+                    note="Of the customers who repaid in this period and then started a NEW journey, how far "
+                         "that journey has reached. A stage counts anyone who reached it or anything later "
+                         "(the Funnel page's rule), so the line never rises. One row per customer, whatever "
+                         f"number of loans they repaid. {af_rej:,} were rejected by the lender; they are "
+                         "counted at the stage they reached."),
+            I.table(f"Applied again \u2014 which page they are on ({af_live:,} still moving)",
+                    [I.col("step", "Page / step", "text"), I.col("n", "Customers"),
+                     I.col("pct", "% of those still moving", "pct")], af_steps,
+                    note="The page each customer's newest journey is sitting on, for those neither disbursed "
+                         "nor rejected. Same wording as the In-funnel page."),
             I.table("By lender of the repaid loan", [I.col("name", "Lender", "text"), I.col("repaid", "Repaid"),
                                                      I.col("repeated", "Repeated"), I.col("repeat_pct", "Repeat %", "pct"),
                                                      I.col("same_lender", "…with the same lender")], by_l),
