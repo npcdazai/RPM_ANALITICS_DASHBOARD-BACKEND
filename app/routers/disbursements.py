@@ -56,6 +56,21 @@ def status_breakdown():
     return svc.status_breakdown()
 
 
+@router.get("/status-range")
+def status_breakdown_range(date_from: str | None = Query(None), date_to: str | None = Query(None)):
+    """Status breakdown over an optional IST range, with application AND
+    distinct-customer counts per status.
+
+    15-Dec-2026. /status is unchanged (all history, rows only); this is the
+    filtered view. `counted` reconciles with /summary's range total_disbursed.
+    Rows with no disbursed_at (today: every pending row) come back under
+    `backlog` as point-in-time counts, not range-filtered.
+    """
+    svc.parse_range(date_from, date_to)   # 400 before caching a bad key
+    return cached_endpoint(f"disbursements_status_range:{date_from}:{date_to}",
+                           lambda: svc.status_breakdown_range(date_from, date_to))
+
+
 @router.get("/ticket-amounts")
 def ticket_amounts():
     """All completed disbursement amounts for histogram rendering."""

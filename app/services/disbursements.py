@@ -147,3 +147,75 @@ def summary(date_from: str | None = None, date_to: str | None = None) -> dict:
         "ticket_buckets": ticket_buckets_summary,
         "lenders": _serialize(lender_rows),
     }
+
+
+def _pct(n, d):
+    return None if not d else round(100.0 * float(n or 0) / float(d), 2)
+
+
+def status_breakdown_range(date_from: str | None = None, date_to: str | None = None) -> dict:
+    """Status breakdown for an IST range, with application AND customer counts.
+
+    15-Dec-2026. /status (unfiltered, all history, rows only) is unchanged and
+    still served; this is the filtered view.
+
+    Date basis: `disbursed_at`, the same basis /summary's range totals use, so
+    `reconciliation.counted` equals /summary's range `total_disbursed` exactly.
+
+    Rows with no `disbursed_at` cannot be placed on a day -- today that is
+    every `pending` row -- so they are reported separately as `backlog`
+    (point-in-time, NOT range-filtered), the convention /summary already uses
+    for pending / ready / pending-approval. Mixing them into the range would
+    silently inflate any range a caller picked.
+
+    `customers` is a DISTINCT count per status and is NOT summed across
+    statuses: the totals carry their own distinct count from the same scan,
+    because one customer can hold both a completed and a pending loan.
+    """
+    d0, d1 = parse_range(date_from, date_to)
+    rows = _serialize(repo.fetch_status_range(d0, d1))
+
+    def _shape(r, denom_apps, denom_cust):
+        return {"status": r["status"], "applications": int(r["applications"]),
+                "customers": int(r["customers"]), "amount": float(r["amount"]),
+                "net_amount": float(r["net_amount"]), "counted": int(r["counted"]),
+                "counted_amount": float(r["counted_amount"]),
+                "counted_net": float(r["counted_net"]),
+                "pct_applications": _pct(r["applications"], denom_apps),
+                "pct_customers": _pct(r["customers"], denom_cust)}
+
+    out = {}
+    for dated in (True, False):
+        grp = [r for r in rows if bool(r["dated"]) is dated]
+        sub = next((r for r in grp if int(r["is_subtotal"]) == 1), None)
+        detail = [r for r in grp if int(r["is_subtotal"]) == 0]
+        t_apps = int(sub["applications"]) if sub else 0
+        t_cust = int(sub["customers"]) if sub else 0
+        out[dated] = {
+            "rows": [_shape(r, t_apps, t_cust) for r in detail],
+            "total": {"applications": t_apps, "customers": t_cust,
+                      "amount": float(sub["amount"]) if sub else 0.0,
+                      "net_amount": float(sub["net_amount"]) if sub else 0.0,
+                      "counted": int(sub["counted"]) if sub else 0,
+                      "counted_amount": float(sub["counted_amount"]) if sub else 0.0,
+                      "counted_net": float(sub["counted_net"]) if sub else 0.0},
+        }
+
+    in_range, backlog = out[True], out[False]
+    return {
+        "range": {"from": d0.isoformat() if d0 else None, "to": d1.isoformat()},
+        "basis": "disbursed_at (IST day). Rows without disbursed_at are reported "
+                 "under `backlog` and are point-in-time, not range-filtered.",
+        "rows": in_range["rows"],
+        "total": in_range["total"],
+        "backlog": {"rows": backlog["rows"], "total": backlog["total"],
+                    "note": "No disbursed_at, so not placeable on a day; counts are as of now."},
+        "reconciliation": {
+            "counted": in_range["total"]["counted"],
+            "counted_amount": in_range["total"]["counted_amount"],
+            "counted_net": in_range["total"]["counted_net"],
+            "note": "`counted` applies the one disbursal rule (completed row AND loan "
+                    "active/closed/overdue) and equals /disbursements/summary's "
+                    "range total_disbursed for the same dates.",
+        },
+    }

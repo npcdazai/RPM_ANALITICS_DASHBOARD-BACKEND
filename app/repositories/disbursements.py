@@ -232,3 +232,44 @@ def fetch_lender_rollup(*, d0, d1) -> list[dict]:
         ORDER BY mtd_amt DESC;
     """
     return run_query(sql, LB.bucket_params(d0, d1))
+
+
+
+def fetch_status_range(d0, d1) -> list[dict]:
+    """Status breakdown over an IST range, with application and customer counts.
+
+    Date basis mirrors fetch_range_agg: a row is in range when its own
+    `disbursed_at` falls in [d0, d1] IST (d0 None = open start). Rows with no
+    `disbursed_at` (every `pending` row today) cannot be placed on a day, so
+    they come back with `dated = FALSE` and the caller reports them as a
+    point-in-time backlog -- the convention /summary already uses for
+    pending / ready / pending-approval.
+
+    `counted` applies the one disbursal rule (completed_disbursal) so the
+    completed row reconciles exactly with fetch_range_agg's `cnt`.
+
+    One row per loan (loan_id is the PK), so `applications` counts loans and
+    `customers` counts the distinct borrowers behind them.
+    """
+    return run_query(f"""
+        SELECT d.status                                 AS status,
+               COUNT(*)                                 AS applications,
+               COUNT(DISTINCT l.customer_id)            AS customers,
+               COALESCE(SUM(d.amount), 0)               AS amount,
+               COALESCE(SUM(d.net_disbursed_amount), 0) AS net_amount,
+               COUNT(*) FILTER (WHERE {completed_disbursal('d')}) AS counted,
+               COALESCE(SUM(d.amount) FILTER (WHERE {completed_disbursal('d')}), 0)
+                                                        AS counted_amount,
+               COALESCE(SUM(d.net_disbursed_amount) FILTER (WHERE {completed_disbursal('d')}), 0)
+                                                        AS counted_net,
+               (d.disbursed_at IS NOT NULL)             AS dated,
+               GROUPING(d.status)                       AS is_subtotal
+        FROM lending_loan_disbursements d
+        LEFT JOIN lending_loans l ON l.loan_id = d.loan_id
+        WHERE d.disbursed_at IS NULL
+           OR ((%(d0)s::date IS NULL
+                OR d.disbursed_at >= (%(d0)s::date)::timestamp AT TIME ZONE 'Asia/Kolkata')
+               AND d.disbursed_at < (%(d1)s::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata')
+        GROUP BY GROUPING SETS ((d.status, dated), (dated))
+        ORDER BY 2 DESC
+    """, {"d0": d0, "d1": d1})

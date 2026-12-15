@@ -1,0 +1,91 @@
+"""/disbursements/status-range (15-Dec-2026): the date-filtered status
+breakdown with application and customer counts. No database needed -- the
+repo call is stubbed, so these pin the SHAPE and the arithmetic."""
+import pytest
+
+from app.services import disbursements as svc
+
+
+def _rows(completed=10, completed_cust=9, counted=10, pending=4, pending_cust=4):
+    """Repo shape: detail rows plus a GROUPING SETS subtotal per `dated`."""
+    done = {"status": "completed", "applications": completed, "customers": completed_cust,
+            "amount": 1000, "net_amount": 900, "counted": counted,
+            "counted_amount": 950, "counted_net": 850, "dated": True, "is_subtotal": 0}
+    pend = {"status": "pending", "applications": pending, "customers": pending_cust,
+            "amount": 400, "net_amount": 380, "counted": 0,
+            "counted_amount": 0, "counted_net": 0, "dated": False, "is_subtotal": 0}
+    return [done, {**done, "status": None, "is_subtotal": 1},
+            pend, {**pend, "status": None, "is_subtotal": 1}]
+
+
+@pytest.fixture
+def stub(monkeypatch):
+    def _apply(rows):
+        monkeypatch.setattr(svc.repo, "fetch_status_range", lambda d0, d1: rows)
+    return _apply
+
+
+def test_dated_rows_and_backlog_are_separated(stub):
+    stub(_rows())
+    out = svc.status_breakdown_range("2026-12-01", "2026-12-15")
+    assert [r["status"] for r in out["rows"]] == ["completed"]
+    assert [r["status"] for r in out["backlog"]["rows"]] == ["pending"]
+    # Backlog is point-in-time and must NOT be folded into the range total.
+    assert out["total"]["applications"] == 10
+    assert out["backlog"]["total"]["applications"] == 4
+
+
+def test_customers_are_not_summed_across_statuses(stub):
+    """One customer can hold both a completed and a pending loan, so the
+    total carries its own DISTINCT count from the same scan."""
+    stub(_rows(completed=10, completed_cust=9, pending=4, pending_cust=4))
+    out = svc.status_breakdown_range("2026-12-01", "2026-12-15")
+    assert out["total"]["customers"] == 9          # the subtotal, not 9 + 4
+    assert out["total"]["customers"] <= out["total"]["applications"]
+
+
+def test_counted_is_the_reconciliation_figure(stub):
+    """`counted` applies the one disbursal rule, so it can be lower than the
+    raw completed count -- a completed row whose loan was cancelled."""
+    stub(_rows(completed=10, counted=9))
+    out = svc.status_breakdown_range("2026-12-01", "2026-12-15")
+    assert out["rows"][0]["applications"] == 10
+    assert out["rows"][0]["counted"] == 9
+    assert out["reconciliation"]["counted"] == 9
+    assert out["reconciliation"]["counted_amount"] == 950
+
+
+def test_percentages_use_the_matching_denominator(stub):
+    stub(_rows(completed=10, completed_cust=9))
+    out = svc.status_breakdown_range("2026-12-01", "2026-12-15")
+    row = out["rows"][0]
+    assert row["pct_applications"] == 100.0
+    assert row["pct_customers"] == 100.0
+
+
+def test_empty_range_does_not_divide_by_zero(stub):
+    stub([])
+    out = svc.status_breakdown_range("2026-12-01", "2026-12-15")
+    assert out["rows"] == [] and out["total"]["applications"] == 0
+    assert out["backlog"]["rows"] == []
+    assert out["reconciliation"]["counted"] == 0
+
+
+def test_range_echoes_back_and_open_start_is_none(stub):
+    stub(_rows())
+    out = svc.status_breakdown_range("2026-12-01", "2026-12-15")
+    assert out["range"] == {"from": "2026-12-01", "to": "2026-12-15"}
+    assert svc.status_breakdown_range(None, "2026-12-15")["range"]["from"] is None
+
+
+def test_bad_range_is_rejected(stub):
+    from fastapi import HTTPException
+    stub(_rows())
+    with pytest.raises(HTTPException):
+        svc.status_breakdown_range("2026-12-15", "2026-12-01")   # reversed
+
+
+def test_legacy_status_endpoint_is_untouched():
+    """/status must keep its all-history, rows-only shape."""
+    import inspect
+    assert "fetch_status()" in inspect.getsource(svc.status_breakdown)
