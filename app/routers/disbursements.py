@@ -11,16 +11,17 @@ router = APIRouter()
 
 
 @router.get("/summary")
-def disbursements_summary(date_from: str | None = Query(None), date_to: str | None = Query(None)):
+def disbursements_summary(date_from: str | None = Query(None), date_to: str | None = Query(None),
+                          lender: str | None = Query(None)):
     """Optional IST range (inclusive, YYYY-MM-DD): totals, daily rows and the
     lender `range_*` bucket follow it; lender buckets end on date_to."""
     svc.parse_range(date_from, date_to)   # 400 before caching a bad key
-    return cached_endpoint(f"disbursements_summary:{date_from}:{date_to}",
-                           lambda: svc.summary(date_from, date_to))
+    return cached_endpoint(f"disbursements_summary:{date_from}:{date_to}:{lender}",
+                           lambda: svc.summary(date_from, date_to, lender))
 
 
 @router.get("/hourly")
-def hourly_disbursements():
+def hourly_disbursements(lender: str | None = Query(None)):
     """Per-hour disbursements for today and yesterday.
 
     Mirrors /overview/hourly in shape so the chart on Disbursements can
@@ -29,25 +30,25 @@ def hourly_disbursements():
     same is true for `disbursed_at` here. Only completed rows contribute, so
     the Today total matches the "Today's Disbursements" KPI exactly.
     """
-    return cached_endpoint("disbursements_hourly", svc.hourly)
+    return cached_endpoint(f"disbursements_hourly:{lender}", lambda: svc.hourly(lender))
 
 
 @router.get("/kpis")
-def disbursement_kpis():
+def disbursement_kpis(lender: str | None = Query(None)):
     """Pre-computed KPIs for the disbursement page."""
-    return svc.kpis()
+    return svc.kpis(lender)
 
 
 @router.get("/monthly")
-def monthly_disbursements():
+def monthly_disbursements(lender: str | None = Query(None)):
     """Monthly disbursement count, gross, and net amounts (completed only)."""
-    return svc.monthly()
+    return svc.monthly(lender)
 
 
 @router.get("/daily")
-def daily_disbursements():
+def daily_disbursements(lender: str | None = Query(None)):
     """Daily disbursement count and total amount (completed only)."""
-    return svc.daily()
+    return svc.daily(lender)
 
 
 @router.get("/status")
@@ -73,12 +74,12 @@ def status_breakdown_range(date_from: str | None = Query(None), date_to: str | N
 
 
 @router.get("/ticket-amounts")
-def ticket_amounts():
+def ticket_amounts(lender: str | None = Query(None)):
     """All completed disbursement amounts for histogram rendering."""
-    return svc.ticket_amounts()
+    return svc.ticket_amounts(lender)
 
 
 @router.get("/ticket-buckets")
-def ticket_buckets():
+def ticket_buckets(lender: str | None = Query(None)):
     """Ticket size buckets for completed disbursements."""
-    return svc.ticket_buckets()
+    return svc.ticket_buckets(lender)

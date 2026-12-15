@@ -28,3 +28,19 @@ def loan_is_disbursed(alias: str) -> str:
 def completed_disbursal(alias: str = "lending_loan_disbursements") -> str:
     """SQL predicate: `alias` is a counted disbursal (completed AND loan disbursed)."""
     return f"{alias}.status = 'completed' AND {loan_is_disbursed(alias)}"
+
+
+def lender_matches(alias: str = "lending_loan_disbursements", param: str = "lender") -> str:
+    """SQL predicate: the disbursement row `alias` belongs to a loan from the
+    bound lender -- or no lender was asked for (15-Dec-2026).
+
+    Written as an EXISTS on lending_loans keyed by loan_id (its primary key),
+    the same shape as loan_is_disbursed: index-friendly, never multiplies
+    rows, and it leaves each query's FROM clause untouched, so an unfiltered
+    call (lender IS NULL) keeps exactly the rows and the plan it had before.
+
+    Names are matched exactly, as they arrive from fetch_lender_rollup.
+    """
+    return (f"(%({param})s::text IS NULL OR EXISTS ("
+            f"SELECT 1 FROM lending_loans ll_ WHERE ll_.loan_id = {alias}.loan_id "
+            f"AND ll_.lender_name = %({param})s))")

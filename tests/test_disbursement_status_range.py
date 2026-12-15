@@ -120,3 +120,53 @@ def test_blank_lender_means_every_lender(monkeypatch, value):
     out = svc.status_breakdown_range("2026-12-01", "2026-12-15", value)
     assert seen["lender"] is None
     assert out["lender"] is None
+
+
+# ── page-wide lender filter (15-Dec-2026) ────────────────────────────────────
+
+def test_rollups_are_bypassed_when_a_lender_is_given():
+    """analytics rollups carry no lender dimension, so a filtered call MUST
+    hit live SQL -- otherwise the page shows all-lender numbers under a
+    lender's name, which looks right and is wrong."""
+    from app.repositories import disbursements as drepo
+    assert drepo._live_only("FINTREE FINANCE PVT LTD") is True
+    assert drepo._live_only(None) is False
+    assert drepo._live_only("") is False
+
+
+def test_lender_predicate_is_an_exists_on_the_loan_pk():
+    """Shape matters: an EXISTS keyed on lending_loans.loan_id cannot
+    multiply rows, so counts and sums stay correct when it is added."""
+    from app.services._sql.disbursed import lender_matches
+    p = lender_matches("d")
+    assert "%(lender)s::text IS NULL OR EXISTS" in p
+    assert "ll_.loan_id = d.loan_id" in p
+    assert "ll_.lender_name = %(lender)s" in p
+
+
+def test_summary_does_not_filter_the_lenders_dropdown(monkeypatch):
+    """`lenders` populates the control itself. Filtering it would strand the
+    user on one option with no way back to All Partners."""
+    from app.repositories import disbursements as drepo
+    every = [{"lender_name": "A"}, {"lender_name": "B"}]
+    monkeypatch.setattr(svc, "kpis", lambda *a, **k: {
+        "total_disb": 1, "total_gross": 1.0, "total_net": 1.0, "avg_ticket": 1,
+        "pending_cnt": 0, "pending_amt": 0.0, "ready_cnt": 0, "ready_amt": 0.0,
+        "ready_by_lender": [], "pending_approval_cnt": 0, "pending_approval_amt": 0.0})
+    for f in ("fetch_monthly", "fetch_daily", "fetch_status", "fetch_ticket_buckets_count_alias"):
+        monkeypatch.setattr(drepo, f, lambda *a, **k: [])
+    monkeypatch.setattr(drepo, "fetch_lender_rollup", lambda **k: every)
+    out = svc.summary(lender="A")
+    assert [r["lender_name"] for r in out["lenders"]] == ["A", "B"]
+    assert out["lender"] == "A"
+
+
+def test_ready_by_lender_is_filtered_on_rows(monkeypatch):
+    from app.repositories import disbursements as drepo
+    rows = [{"lender_name": "A", "cnt": 3, "amt": 30}, {"lender_name": "B", "cnt": 5, "amt": 50}]
+    monkeypatch.setattr(drepo, "fetch_kpi_ready_by_lender", lambda: rows)
+    monkeypatch.setattr(drepo, "fetch_kpi_monthly_agg", lambda *a, **k: {"cnt": 1, "gross": 1, "net": 1})
+    monkeypatch.setattr(drepo, "fetch_kpi_pending", lambda *a, **k: {"cnt": 0, "total": 0})
+    monkeypatch.setattr(drepo, "fetch_kpi_pending_approval", lambda *a, **k: {"cnt": 0, "total": 0})
+    assert svc.kpis("A")["ready_cnt"] == 3
+    assert svc.kpis(None)["ready_cnt"] == 8

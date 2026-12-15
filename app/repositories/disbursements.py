@@ -6,14 +6,24 @@ MUST pass canonical YYYY-MM-DD strings. Same pattern as fees.py.
 from app.core.database import run_query
 from app.repositories import rollups
 from app.repositories import _lender_buckets as LB
-from app.services._sql.disbursed import LOAN_STATUS_SQL, completed_disbursal
+from app.services._sql.disbursed import LOAN_STATUS_SQL, completed_disbursal, lender_matches
 
 _DONE = completed_disbursal()   # completed row AND loan active/closed/overdue
+_LENDER = lender_matches()      # bound %(lender)s, NULL = every lender
 
 
-def _rollup_or_live(rows, sql: str):
+def _rollup_or_live(rows, sql: str, params: dict | None = None):
     """Rollup rows when the rollup is ready, else the original live query."""
-    return rows if rows is not None else run_query(sql)
+    return rows if rows is not None else run_query(sql, params)
+
+
+def _live_only(lender):
+    """True when the precomputed rollups cannot answer the question.
+
+    15-Dec-2026: analytics rollups aggregate across every lender -- they carry
+    no lender dimension -- so any lender-filtered call must go to the live
+    SQL instead, or it would silently return all-lender numbers."""
+    return bool(lender)
 
 
 _SQL_MONTHLY = f"""
@@ -22,14 +32,14 @@ _SQL_MONTHLY = f"""
            SUM(amount) AS gross,
            SUM(net_disbursed_amount) AS net
     FROM lending_loan_disbursements
-    WHERE {_DONE} AND disbursed_at IS NOT NULL
+    WHERE {_LENDER} AND {_DONE} AND disbursed_at IS NOT NULL
     GROUP BY 1 ORDER BY 1
 """
 
 _SQL_DAILY = f"""
     SELECT disbursed_at::date AS day, COUNT(*) AS cnt, SUM(amount) AS total
     FROM lending_loan_disbursements
-    WHERE {_DONE} AND disbursed_at IS NOT NULL
+    WHERE {_LENDER} AND {_DONE} AND disbursed_at IS NOT NULL
     GROUP BY 1 ORDER BY 1
 """
 
@@ -52,7 +62,7 @@ _SQL_TICKET_BUCKETS = f"""
         END AS bucket,
         COUNT(*) AS cnt
     FROM lending_loan_disbursements
-    WHERE {_DONE} AND amount IS NOT NULL
+    WHERE {_LENDER} AND {_DONE} AND amount IS NOT NULL
     GROUP BY 1
 """
 
@@ -71,20 +81,20 @@ _SQL_TICKET_BUCKETS_COUNT_ALIAS = f"""
         END AS bucket,
         COUNT(*) AS count
     FROM lending_loan_disbursements
-    WHERE {_DONE} AND amount IS NOT NULL
+    WHERE {_LENDER} AND {_DONE} AND amount IS NOT NULL
     GROUP BY 1
 """
 
 _SQL_TICKET_AMOUNTS = f"""
     SELECT amount
     FROM lending_loan_disbursements
-    WHERE {_DONE} AND amount IS NOT NULL
+    WHERE {_LENDER} AND {_DONE} AND amount IS NOT NULL
 """
 
 _SQL_HOURLY = f"""
     SELECT
         EXTRACT(HOUR FROM disbursed_at) AS hour,
-        COUNT(*) FILTER (WHERE disbursed_at >= CURRENT_DATE)                           AS today,
+        COUNT(*) FILTER (WHERE {_LENDER} AND disbursed_at >= CURRENT_DATE)                           AS today,
         COUNT(*) FILTER (WHERE disbursed_at >= CURRENT_DATE - INTERVAL '1 day'
                            AND disbursed_at <  CURRENT_DATE)                           AS yesterday,
         COALESCE(SUM(amount) FILTER (WHERE disbursed_at >= CURRENT_DATE), 0)           AS today_amt,
@@ -101,13 +111,13 @@ _SQL_KPI_MONTHLY_AGG = f"""
            COALESCE(SUM(amount), 0) AS gross,
            COALESCE(SUM(net_disbursed_amount), 0) AS net
     FROM lending_loan_disbursements
-    WHERE {_DONE} AND disbursed_at IS NOT NULL
+    WHERE {_LENDER} AND {_DONE} AND disbursed_at IS NOT NULL
 """
 
-_SQL_KPI_PENDING = """
+_SQL_KPI_PENDING = f"""
     SELECT COUNT(*) AS cnt, COALESCE(SUM(amount), 0) AS total
     FROM lending_loan_disbursements
-    WHERE status = 'pending'
+    WHERE {_LENDER} AND status = 'pending'
 """
 
 # "Ready for Disbursement" — journeys on the disbursement step still in
@@ -149,65 +159,68 @@ _SQL_KPI_PENDING_APPROVAL = """
     SELECT COUNT(*) AS cnt, COALESCE(SUM(t.principal_amount), 0) AS total
     FROM lending_loans l
     LEFT JOIN lending_loan_terms t ON t.loan_id = l.loan_id
-    WHERE l.status IN ('approved', 'bank_verified',
+    WHERE (%(lender)s::text IS NULL OR l.lender_name = %(lender)s) AND l.status IN ('approved', 'bank_verified',
                        'agreement_signed', 'auto_debit_setup')
 """
 
 
-def fetch_monthly() -> list[dict]:
-    return _rollup_or_live(rollups.disb_monthly(("cnt", "gross", "net")), _SQL_MONTHLY)
+def fetch_monthly(lender: str | None = None) -> list[dict]:
+    rows = None if _live_only(lender) else rollups.disb_monthly(("cnt", "gross", "net"))
+    return _rollup_or_live(rows, _SQL_MONTHLY, {"lender": lender})
 
 
-def fetch_daily() -> list[dict]:
-    return _rollup_or_live(rollups.disb_daily(), _SQL_DAILY)
+def fetch_daily(lender: str | None = None) -> list[dict]:
+    rows = None if _live_only(lender) else rollups.disb_daily()
+    return _rollup_or_live(rows, _SQL_DAILY, {"lender": lender})
 
 
 def fetch_status() -> list[dict]:
     return run_query(_SQL_STATUS)
 
 
-def fetch_ticket_buckets() -> list[dict]:
-    return run_query(_SQL_TICKET_BUCKETS)
+def fetch_ticket_buckets(lender: str | None = None) -> list[dict]:
+    return run_query(_SQL_TICKET_BUCKETS, {"lender": lender})
 
 
-def fetch_ticket_buckets_count_alias() -> list[dict]:
-    return run_query(_SQL_TICKET_BUCKETS_COUNT_ALIAS)
+def fetch_ticket_buckets_count_alias(lender: str | None = None) -> list[dict]:
+    return run_query(_SQL_TICKET_BUCKETS_COUNT_ALIAS, {"lender": lender})
 
 
-def fetch_ticket_amounts() -> list[dict]:
-    return run_query(_SQL_TICKET_AMOUNTS)
+def fetch_ticket_amounts(lender: str | None = None) -> list[dict]:
+    return run_query(_SQL_TICKET_AMOUNTS, {"lender": lender})
 
 
-def fetch_hourly() -> list[dict]:
-    return run_query(_SQL_HOURLY)
+def fetch_hourly(lender: str | None = None) -> list[dict]:
+    return run_query(_SQL_HOURLY, {"lender": lender})
 
 
-def fetch_kpi_monthly_agg() -> dict:
-    return _rollup_or_live(rollups.disb_kpi_agg(), _SQL_KPI_MONTHLY_AGG)[0]
+def fetch_kpi_monthly_agg(lender: str | None = None) -> dict:
+    rows = None if _live_only(lender) else rollups.disb_kpi_agg()
+    return _rollup_or_live(rows, _SQL_KPI_MONTHLY_AGG, {"lender": lender})[0]
 
 
-def fetch_kpi_pending() -> dict:
-    return run_query(_SQL_KPI_PENDING)[0]
+def fetch_kpi_pending(lender: str | None = None) -> dict:
+    return run_query(_SQL_KPI_PENDING, {"lender": lender})[0]
 
 
 def fetch_kpi_ready_by_lender() -> list[dict]:
     return run_query(_SQL_KPI_READY_BY_LENDER)
 
 
-def fetch_kpi_pending_approval() -> dict:
-    return run_query(_SQL_KPI_PENDING_APPROVAL)[0]
+def fetch_kpi_pending_approval(lender: str | None = None) -> dict:
+    return run_query(_SQL_KPI_PENDING_APPROVAL, {"lender": lender})[0]
 
 
-def fetch_range_agg(d0, d1) -> dict:
+def fetch_range_agg(d0, d1, lender: str | None = None) -> dict:
     """{"cnt", "gross", "net"} of counted disbursals on IST days [d0, d1]."""
     return run_query(f"""
         SELECT COUNT(*) AS cnt, COALESCE(SUM(amount), 0) AS gross,
                COALESCE(SUM(net_disbursed_amount), 0) AS net
         FROM lending_loan_disbursements
-        WHERE {_DONE}
+        WHERE {_DONE} AND {_LENDER}
           AND disbursed_at >= (%(d0)s::date)::timestamp AT TIME ZONE 'Asia/Kolkata'
           AND disbursed_at < (%(d1)s::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata'
-    """, {"d0": d0, "d1": d1})[0]
+    """, {"d0": d0, "d1": d1, "lender": lender})[0]
 
 
 def fetch_lender_rollup(*, d0, d1) -> list[dict]:

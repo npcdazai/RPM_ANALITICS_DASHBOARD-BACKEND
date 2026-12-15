@@ -92,13 +92,13 @@ def test_fees_summary_range(monkeypatch):
 
 
 def test_disb_summary_range(monkeypatch):
-    monkeypatch.setattr(dsvc, "kpis", lambda: {"total_disb": 999, "total_gross": 1, "total_net": 1, "avg_ticket": 1,
+    monkeypatch.setattr(dsvc, "kpis", lambda *a, **k: {"total_disb": 999, "total_gross": 1, "total_net": 1, "avg_ticket": 1,
                                                "pending_cnt": 0, "pending_amt": 0, "ready_cnt": 0, "ready_amt": 0,
                                                "ready_by_lender": [], "pending_approval_cnt": 0,
                                                "pending_approval_amt": 0})
-    monkeypatch.setattr(drepo, "fetch_range_agg", lambda d0, d1: {"cnt": 4, "gross": 20000, "net": 18000})
+    monkeypatch.setattr(drepo, "fetch_range_agg", lambda d0, d1, lender=None: {"cnt": 4, "gross": 20000, "net": 18000})
     for f in ("fetch_monthly", "fetch_daily", "fetch_status", "fetch_ticket_buckets_count_alias"):
-        monkeypatch.setattr(drepo, f, lambda: [])
+        monkeypatch.setattr(drepo, f, lambda *a, **k: [])
     monkeypatch.setattr(drepo, "fetch_lender_rollup", lambda **k: [])
     out = dsvc.summary("2026-12-01", "2026-12-09")
     assert (out["total_disbursed"], out["total_gross"], out["avg_ticket"]) == (4, 20000.0, 5000)

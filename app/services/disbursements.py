@@ -21,16 +21,21 @@ _BUCKET_ORDER_SUMMARY = ['<3K', '3-5K', '5-10K', '10-15K', '15-20K', '20-50K', '
 _BUCKET_ORDER_API = ['<3K', '3-5K', '5-10K', '10-15K', '15-20K', '20-50K', '50K+']
 
 
-def kpis() -> dict:
-    """Backs /kpis; also called by summary()."""
-    monthly_agg = repo.fetch_kpi_monthly_agg()
-    pending = repo.fetch_kpi_pending()
+def kpis(lender: str | None = None) -> dict:
+    """Backs /kpis; also called by summary().
+
+    15-Dec-2026: `lender` (exact lending_loans.lender_name) narrows every
+    figure. Ready-for-disbursement is already per lender, so it is filtered
+    on the rows rather than in its (much larger) query."""
+    monthly_agg = repo.fetch_kpi_monthly_agg(lender)
+    pending = repo.fetch_kpi_pending(lender)
     ready_rows = repo.fetch_kpi_ready_by_lender()
-    pending_approval = repo.fetch_kpi_pending_approval()
+    pending_approval = repo.fetch_kpi_pending_approval(lender)
 
     ready_by_lender = [
         {"lender_name": r["lender_name"], "cnt": r["cnt"], "amt": float(r["amt"])}
         for r in ready_rows
+        if not lender or r["lender_name"] == lender
     ]
     ready_total_cnt = sum(r["cnt"] for r in ready_by_lender)
     ready_total_amt = sum(r["amt"] for r in ready_by_lender)
@@ -55,31 +60,31 @@ def kpis() -> dict:
     }
 
 
-def monthly() -> list[dict]:
-    return _serialize(repo.fetch_monthly())
+def monthly(lender: str | None = None) -> list[dict]:
+    return _serialize(repo.fetch_monthly(lender))
 
 
-def daily() -> list[dict]:
-    return _serialize(repo.fetch_daily())
+def daily(lender: str | None = None) -> list[dict]:
+    return _serialize(repo.fetch_daily(lender))
 
 
 def status_breakdown() -> list[dict]:
     return _serialize(repo.fetch_status())
 
 
-def ticket_amounts() -> list[dict]:
-    return _serialize(repo.fetch_ticket_amounts())
+def ticket_amounts(lender: str | None = None) -> list[dict]:
+    return _serialize(repo.fetch_ticket_amounts(lender))
 
 
-def ticket_buckets() -> list[dict]:
+def ticket_buckets(lender: str | None = None) -> list[dict]:
     """Ordered 7-bucket list, zeros filled, `cnt` alias (as /ticket-buckets)."""
-    rows = repo.fetch_ticket_buckets()
+    rows = repo.fetch_ticket_buckets(lender)
     lookup = {r["bucket"]: r["cnt"] for r in rows}
     return [{"bucket": b, "cnt": lookup.get(b, 0)} for b in _BUCKET_ORDER_API]
 
 
-def hourly() -> list[dict]:
-    rows = repo.fetch_hourly()
+def hourly(lender: str | None = None) -> list[dict]:
+    rows = repo.fetch_hourly(lender)
     return [
         {
             "hour": int(r["hour"]),
@@ -97,30 +102,37 @@ def _in_range(day, d0, d1) -> bool:
     return (d0 is None or day >= d0) and day <= d1
 
 
-def summary(date_from: str | None = None, date_to: str | None = None) -> dict:
+def summary(date_from: str | None = None, date_to: str | None = None,
+            lender: str | None = None) -> dict:
     """11-Dec-2026: optional IST range [date_from, date_to]. With a range the
     headline totals (count, gross, net, ATS) and daily rows cover it; lender
     buckets end on date_to plus a `range_*` bucket. Pending / ready /
-    pending-approval stay point-in-time (now). Without a range: all history."""
-    d0, d1 = parse_range(date_from, date_to)
+    pending-approval stay point-in-time (now). Without a range: all history.
 
-    k = kpis()
+    15-Dec-2026: optional `lender` narrows every figure above. `lenders` is
+    deliberately NOT filtered -- it populates the lender dropdown, so
+    filtering it would leave the control with a single option and no way
+    back to All Partners."""
+    d0, d1 = parse_range(date_from, date_to)
+    lender = (lender or "").strip() or None
+
+    k = kpis(lender)
 
     # Fresh _serialize list for in-place derivation; /monthly fetches its own.
-    monthly_rows = _serialize(repo.fetch_monthly())
+    monthly_rows = _serialize(repo.fetch_monthly(lender))
     for row in monthly_rows:
         row["deductions"] = (row.get("gross") or 0) - (row.get("net") or 0)
         row["avg_ticket"] = round(row["gross"] / row["cnt"]) if row["cnt"] > 0 else 0
 
-    daily_rows = [r for r in repo.fetch_daily() if _in_range(r["day"], d0, d1)]
+    daily_rows = [r for r in repo.fetch_daily(lender) if _in_range(r["day"], d0, d1)]
     if d0 is not None:
-        ra = repo.fetch_range_agg(d0, d1)
+        ra = repo.fetch_range_agg(d0, d1, lender)
         n, gross = int(ra["cnt"]), float(ra["gross"])
         k = {**k, "total_disb": n, "total_gross": gross, "total_net": float(ra["net"]),
              "avg_ticket": round(gross / n) if n else 0}
     status_rows = repo.fetch_status()
 
-    bucket_rows = repo.fetch_ticket_buckets_count_alias()
+    bucket_rows = repo.fetch_ticket_buckets_count_alias(lender)
     lookup = {r["bucket"]: int(r["count"]) for r in bucket_rows}
     ticket_buckets_summary = [
         {"bucket": b, "count": lookup.get(b, 0)} for b in _BUCKET_ORDER_SUMMARY
@@ -141,6 +153,7 @@ def summary(date_from: str | None = None, date_to: str | None = None) -> dict:
         "pending_approval_cnt": k["pending_approval_cnt"],
         "pending_approval_amount": k["pending_approval_amt"],
         "range": {"from": d0.isoformat() if d0 else None, "to": d1.isoformat()},
+        "lender": lender,
         "monthly": monthly_rows,
         "daily": _serialize(daily_rows),
         "status_distribution": _serialize(status_rows),
