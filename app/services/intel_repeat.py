@@ -162,32 +162,60 @@ def _applied_stage(c: dict) -> str:
     return "Signed up again"
 
 
-def applied_again_funnel(cust: list[dict]) -> tuple[list[dict], list[dict], int, int, int]:
-    """(funnel rows, current-page rows, applied-again count, rejected, still live).
+def applied_again_funnel(cust: list[dict]) -> tuple[list[dict], int, int, int]:
+    """(rows, applied-again count, rejected, still moving).
 
-    Counted over the deduplicated customer list, so one customer appears once
-    however many loans they repaid in the range. Drop is against the line
-    above; a lender-rejected journey is counted at the stage it reached and
-    reported separately rather than as "still in the funnel".
+    One table (15-Dec-2026). It was two -- a funnel, and a list of the pages
+    the unfinished journeys sit on -- which forced the reader to join them by
+    eye. The pages now hang off the stage they belong to.
+
+    Each row is a funnel stage:
+      * `n` / `pct`   -- reached this stage or anything later, the Funnel
+                         page's rule, so the line never rises;
+      * `drop`        -- the gap to the row above;
+      * `live`        -- of those still moving (neither disbursed nor
+                         rejected), how many got no further than this stage;
+      * `live_page`   -- where most of them are sitting, with the rest
+                         summarised, so one table still answers "which page".
+
+    `live` is grouped by the stage a customer actually reached, never by
+    mapping a page onto a stage: the journey has seventeen steps and the
+    funnel seven, and inventing that mapping would be guesswork.
     """
     applied = [c for c in cust if c.get("applied_again") and c.get("na_journey_id") is not None]
     n = len(applied)
+    live = [c for c in applied if not c.get("na_disbursed") and not c.get("na_rejected")]
+
+    live_by_stage: dict = {}
+    for c in live:
+        live_by_stage.setdefault(_applied_stage(c), []).append(c)
+
+    def _pages(stage: str) -> str:
+        """The pages this stage's waiting customers are on, busiest first."""
+        group = live_by_stage.get(stage) or []
+        if not group:
+            return ""
+        counts: dict = {}
+        for c in group:
+            counts[_step_label(c.get("na_step"))] = counts.get(_step_label(c.get("na_step")), 0) + 1
+        top = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
+        shown = ", ".join(f"{lab} {cnt:,}" for lab, cnt in top[:2])
+        rest = sum(c for _, c in top[2:])
+        return f"{shown}, +{rest:,} more" if rest else shown
+
     rows = [{"stage": "Signed up again", "n": n, "pct": I.r(n, n) if n else None,
-             "drop": None, "drop_pct": None}]
+             "drop": None, "drop_pct": None,
+             "live": len(live_by_stage.get("Signed up again") or []),
+             "live_page": _pages("Signed up again")}]
     for i, (_, label) in enumerate(_APPLIED_FORWARD):
         reached = sum(1 for c in applied if _reached(c, i))
         prev = rows[-1]["n"]
         rows.append({"stage": label, "n": reached, "pct": I.r(reached, n),
-                     "drop": prev - reached, "drop_pct": I.r(prev - reached, prev)})
+                     "drop": prev - reached, "drop_pct": I.r(prev - reached, prev),
+                     "live": len(live_by_stage.get(label) or []),
+                     "live_page": _pages(label)})
     rejected = sum(1 for c in applied if c.get("na_rejected"))
-    # Still moving: not disbursed, not rejected -- these have a page to be on.
-    live = [c for c in applied if not c.get("na_disbursed") and not c.get("na_rejected")]
-    by_step: dict = {}
-    for c in live:
-        by_step[c.get("na_step")] = by_step.get(c.get("na_step"), 0) + 1
-    steps = [{"step": _step_label(k), "n": v, "pct": I.r(v, len(live))}
-             for k, v in sorted(by_step.items(), key=lambda kv: (-kv[1], str(kv[0])))]
-    return rows, steps, n, rejected, len(live)
+    return rows, n, rejected, len(live)
 
 
 def _step_label(step) -> str:
@@ -244,7 +272,7 @@ def page(f: dict) -> dict:
         by_l.append({"name": Ln if Ln == "Overall" else I.lender_name(Ln), "repaid": len(g), "repeated": n_rep,
                      "repeat_pct": I.r(n_rep, len(g)), "same_lender": same})
 
-    af_rows, af_steps, af_n, af_rej, af_live = applied_again_funnel(cust)
+    af_rows, af_n, af_rej, af_live = applied_again_funnel(cust)
     first = _detail_first_page(cust, PG.PageReq(sort=DETAIL_SPEC.default_sort, dir=DETAIL_SPEC.default_dir))
     rc = [I.col("date", "Date (repayment)", "text"), I.col("repaid", "Repaid"),
           I.col("applied_again", "Applied again"), I.col("applied_pct", "Applied again %", "pct"),
@@ -266,19 +294,18 @@ def page(f: dict) -> dict:
                          "those, customers with a NEW loan disbursed after that repayment (any lender, up to now). "
                          "Recent days can still grow."),
             I.table(f"Applied again \u2014 where they are now ({af_n:,} customers)",
-                    [I.col("stage", "Stage", "text"), I.col("n", "Customers"),
+                    [I.col("stage", "Stage", "text"), I.col("n", "Reached"),
                      I.col("pct", "% of applied again", "pct"), I.col("drop", "Dropped here"),
-                     I.col("drop_pct", "Drop-off %", "pct")], af_rows,
+                     I.col("drop_pct", "Drop-off %", "pct"),
+                     I.col("live", "Still waiting here"), I.col("live_page", "On which page", "text")],
+                    af_rows,
                     note="Of the customers who repaid in this period and then started a NEW journey, how far "
                          "that journey has reached. A stage counts anyone who reached it or anything later "
                          "(the Funnel page's rule), so the line never rises. One row per customer, whatever "
-                         f"number of loans they repaid. {af_rej:,} were rejected by the lender; they are "
-                         "counted at the stage they reached."),
-            I.table(f"Applied again \u2014 which page they are on ({af_live:,} still moving)",
-                    [I.col("step", "Page / step", "text"), I.col("n", "Customers"),
-                     I.col("pct", "% of those still moving", "pct")], af_steps,
-                    note="The page each customer's newest journey is sitting on, for those neither disbursed "
-                         "nor rejected. Same wording as the In-funnel page."),
+                         f"number of loans they repaid. \u201cStill waiting here\u201d counts the {af_live:,} "
+                         "neither disbursed nor rejected, against the furthest stage they reached, and names "
+                         f"the pages they are sitting on. {af_rej:,} were rejected by the lender; they are "
+                         "counted at the stage they reached, not as waiting."),
             I.table("By lender of the repaid loan", [I.col("name", "Lender", "text"), I.col("repaid", "Repaid"),
                                                      I.col("repeated", "Repeated"), I.col("repeat_pct", "Repeat %", "pct"),
                                                      I.col("same_lender", "…with the same lender")], by_l),
