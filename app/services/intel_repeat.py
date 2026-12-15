@@ -128,9 +128,10 @@ def page(f: dict) -> dict:
         g = days[day]
         cust = _dedup(g)
         rep = [c for c in cust if c["repeated"]]
-        rows.append({"date": day.strftime("%a %d %b %Y"), "repaid": len(cust), "repeated": len(rep),
-                     "repeat_pct": I.r(len(rep), len(cust)),
-                     "applied_again": sum(1 for c in cust if c["applied_again"]),
+        app_n = sum(1 for c in cust if c["applied_again"])
+        rows.append({"date": day.strftime("%a %d %b %Y"), "repaid": len(cust),
+                     "applied_again": app_n, "applied_pct": I.r(app_n, len(cust)),
+                     "repeated": len(rep), "repeat_pct": I.r(len(rep), len(cust)),
                      "repaid_amount": float(sum(v["repay_amount"] or 0 for v in g)),
                      "new_amount": float(sum(c["new_amount"] or 0 for c in rep)),
                      "avg_days": _mean([c["days_to_repeat"] for c in rep]) if rep else None})
@@ -142,6 +143,7 @@ def page(f: dict) -> dict:
          "repaid_amount": float(sum(v["repay_amount"] or 0 for v in sel)),
          "new_amount": float(sum(c["new_amount"] or 0 for c in rep))}
     T["repeat_pct"] = I.r(T["repeated"], T["repaid"])
+    T["applied_pct"] = I.r(T["applied_again"], T["repaid"])
     T["avg_days"] = _mean([c["days_to_repeat"] for c in rep]) if rep else None
 
     by_l = []
@@ -155,8 +157,9 @@ def page(f: dict) -> dict:
                      "repeat_pct": I.r(n_rep, len(g)), "same_lender": same})
 
     first = _detail_first_page(cust, PG.PageReq(sort=DETAIL_SPEC.default_sort, dir=DETAIL_SPEC.default_dir))
-    rc = [I.col("date", "Date (repayment)", "text"), I.col("repaid", "Repaid"), I.col("repeated", "Repeated"),
-          I.col("repeat_pct", "Repeat %", "pct"), I.col("applied_again", "Applied again"),
+    rc = [I.col("date", "Date (repayment)", "text"), I.col("repaid", "Repaid"),
+          I.col("applied_again", "Applied again"), I.col("applied_pct", "Applied again %", "pct"),
+          I.col("repeated", "Repeated"), I.col("repeat_pct", "Repeat %", "pct"),
           I.col("repaid_amount", "Amount repaid ₹", "inr"), I.col("new_amount", "New loan ₹", "inr"),
           I.col("avg_days", "Avg days to new loan", "days")]
     return {
