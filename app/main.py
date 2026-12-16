@@ -1,4 +1,5 @@
 import logging
+import threading
 from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from starlette.concurrency import run_in_threadpool
@@ -8,13 +9,15 @@ from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from app.routers import overview, funnel, utm, dropoff, credit, bre, signups, kyc, fees, disbursements, repayments, rejections, campaign
 from app.routers import kpis
 from app.routers import collections_mis
+from app.routers import rpm
 from app.routers import admin_permissions, auth, auth_admin, auth_permissions, auth_roles, events, executive_overview
 from app.routers import (
     intel_book, intel_campaigns, intel_core, intel_exports, intel_funnel, intel_ops, intel_period,
     intel_tables,
 )
 from app.auth import errors as auth_errors
-from app.core import cache, database, metrics
+from app.core import cache
+from app.core import rpm_db, database, metrics
 from app.core.config import CORS_ORIGINS, CORS_METHODS, CORS_HEADERS, TRUSTED_HOSTS
 from app.core.dependencies import require_permission, require_role
 from app.core.roles import Role
@@ -44,12 +47,27 @@ async def lifespan(app):
     # app/core/cache.py (Redis, invalidated when the replica's data advances).
     cache.start_watermark_poller()
     logger.info("Cache watermark poller started (%s)", cache.stats())
+
+    # Open the RapidMoney pool now rather than on the first request. That
+    # connection crosses the internet to Mumbai, and establishing it cost the
+    # first caller ~7 s while the query itself runs in under a second. Done in
+    # a thread so a slow or unreachable lender DB delays nothing: the pool is
+    # lazy by design and the next request simply creates it as before.
+    def _warm_rpm_pool():
+        try:
+            rpm_db.rpm_one("SELECT 1 AS ok")
+            logger.info("RapidMoney pool warmed")
+        except Exception as exc:  # noqa: BLE001 - never block startup on it
+            logger.warning("RapidMoney pool not warmed (%s); first request will open it", exc)
+
+    threading.Thread(target=_warm_rpm_pool, name="rpm-pool-warm", daemon=True).start()
     yield
     # Shutdown: stop the poller first so nothing opens a new connection while
     # the pool is closing, then hand every connection back. Without this a PM2
     # restart leaves the replica holding them until its own idle timeout.
     cache.stop_watermark_poller()
     database.close_pool()
+    rpm_db.close_pool()
     logger.info("Shutdown complete")
 
 
@@ -145,6 +163,8 @@ for _router, _prefix, _tag, _perm in (
     # Collections MIS (port of the MIS portal's /quickmoney/collections, QuickMoney only). The NPA ledger
     # write adds dash.collections_mis.edit inside the router.
     (collections_mis.router, "/api/collections-mis", "Collections MIS", "dash.collections_mis"),
+    # RapidMoney analytics, read from the lender's own database (app/core/rpm_db.py).
+    (rpm.router, "/api/rpm", "RapidMoney", "dash.overview"),
 ):
     app.include_router(_router, prefix=_prefix, tags=[_tag], dependencies=_page(_perm))
 # Overview checks per route: /hourly-fees is shared with the Fees page.

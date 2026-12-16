@@ -180,6 +180,16 @@ LEADOPS_DATABASE = os.getenv("LEADOPS_DATABASE", "")
 # ── WhatsApp campaign DB (portal's quickmoney_campaigns) ─────────────────────
 # Read ONLY by the import worker (app/workers/campaigns_import.py), never on the
 # request path. Optional: unset = the campaigns page shows its last import.
+# ── RapidMoney operational database (read-only) ──────────────────────────────
+# The lender's own tables. Separate server from the dashboard's qcm/analytics
+# schemas, so it gets its own pool (app/core/rpm_db.py).
+RPM_DB_HOST = os.getenv("RPM_DB_HOST", "")
+RPM_DB_PORT = int(os.getenv("RPM_DB_PORT", "5432"))
+RPM_DB_USER = os.getenv("RPM_DB_USER", "")
+RPM_DB_PASSWORD = os.getenv("RPM_DB_PASSWORD", "")
+RPM_DB_NAME = os.getenv("RPM_DB_NAME", "")
+RPM_DB_CONNECT_TIMEOUT = int(os.getenv("RPM_DB_CONNECT_TIMEOUT", "15"))
+
 CAMPAIGNS_DB_HOST = os.getenv("CAMPAIGNS_DB_HOST", "")
 CAMPAIGNS_DB_PORT = int(os.getenv("CAMPAIGNS_DB_PORT") or "5432")
 CAMPAIGNS_DB_USER = os.getenv("CAMPAIGNS_DB_USER", "")

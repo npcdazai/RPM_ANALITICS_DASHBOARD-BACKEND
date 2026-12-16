@@ -125,6 +125,12 @@ def _get_pool():
                 connect_timeout=DB_CONNECT_TIMEOUT,
                 options=(
                     "-c default_transaction_read_only=on"
+                    # RapidMoney port (15-Dec-2026): the dashboard's own database
+                    # holds qcm and analytics; RapidMoney's operational tables are
+                    # reached as views in qm_compat, under the names this code
+                    # already queries. Resolving qm_compat first is what lets the
+                    # SQL stay unchanged.
+                    " -c search_path=qm_compat,public"
                     " -c timezone=Asia/Kolkata"
                     f" -c statement_timeout={_STATEMENT_TIMEOUT_MS}"
                 ),
@@ -186,6 +192,7 @@ def _get_write_pool():
                 dbname=DB_NAME,
                 connect_timeout=DB_WRITE_CONNECT_TIMEOUT,
                 options=(
+                    " -c search_path=qm_compat,public"
                     " -c timezone=Asia/Kolkata"
                     f" -c statement_timeout={_WRITE_STATEMENT_TIMEOUT_MS}"
                 ),
