@@ -24,6 +24,7 @@ from app.services import (
     rpm_money as money,
     rpm_ops as ops,
     rpm_partners as partners,
+    rpm_today as today_svc,
     rpm_performance as perf,
 )
 
@@ -1265,3 +1266,25 @@ def partners_payouts(date_from: str | None = Query(None), date_to: str | None = 
     """Estimated AF share owed per partner, from the configured rules."""
     return cached_endpoint(f"rpm_pnrpay:{date_from}:{date_to}:{limit}",
                            lambda: _guard(lambda: partners.partner_payouts(date_from, date_to, limit)))
+
+
+# ── Today dashboard ─────────────────────────────────────────────────────────
+# Freshness comes from the cache layer's DB change signal, same as every other
+# endpoint; the page also polls, so a figure is never more than a tick stale.
+
+@router.get("/today/snapshot")
+def today_snapshot():
+    """Every headline card for today, against yesterday."""
+    return cached_endpoint("rpm_today_snap", lambda: _guard(today_svc.today_snapshot))
+
+
+@router.get("/today/breakdown")
+def today_breakdown():
+    """Today by platform; web/app are null where the data cannot say."""
+    return cached_endpoint("rpm_today_break", lambda: _guard(today_svc.today_breakdown))
+
+
+@router.get("/today/hourly")
+def today_hourly():
+    """Sign-ups per IST hour, today against yesterday."""
+    return cached_endpoint("rpm_today_hourly", lambda: _guard(today_svc.today_hourly))
