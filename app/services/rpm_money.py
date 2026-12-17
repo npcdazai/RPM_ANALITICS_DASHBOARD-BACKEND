@@ -65,6 +65,16 @@ DEFAULT_RULES: dict[str, Any] = {
             {"lender": "EMKAY CONSULTANTS LIMITED", "af_mode": "direct", "pf_share_pct": 12.0, "interest_share_pct": 1.0},
         ],
     },
+    # Per-lender disbursal ceilings. Nothing in RapidMoney's database records
+    # what a lender has agreed to fund -- that is a commercial arrangement, not
+    # a system fact -- so it is configured here and compared against actuals.
+    # 0 means "no ceiling agreed yet" and the page reports it as unset rather
+    # than as a breach.
+    "lender_limits": [
+        {"lender": "RULOANS FINANCIAL SERVICES P LTD", "limit": 0.0, "effective_from": "2026-01-01"},
+        {"lender": "FINTREE FINANCE PRIVATE LIMITED", "limit": 0.0, "effective_from": "2026-01-01"},
+        {"lender": "EMKAY CONSULTANTS LIMITED", "limit": 0.0, "effective_from": "2026-01-01"},
+    ],
     "charges_share": [
         {"lender": "RULOANS FINANCIAL SERVICES P LTD", "charge_type": "bounce", "rpm_share_pct": 100.0, "effective_from": "2026-01-01"},
         {"lender": "RULOANS FINANCIAL SERVICES P LTD", "charge_type": "penal", "rpm_share_pct": 100.0, "effective_from": "2026-01-01"},
@@ -203,7 +213,7 @@ def rules_history(limit: int = 25) -> list[dict]:
 
 def _validate_rules(rules: dict) -> dict:
     clean = copy.deepcopy(DEFAULT_RULES)
-    for key in ("gst_pct", "partner_payout_days", "direct_channels", "af_share", "lenders", "gst", "charges_share", "costs", "standards"):
+    for key in ("gst_pct", "partner_payout_days", "direct_channels", "af_share", "lenders", "gst", "charges_share", "costs", "standards", "lender_limits"):
         if key in rules and rules[key] is not None:
             clean[key] = rules[key]
 
@@ -227,6 +237,14 @@ def _validate_rules(rules: dict) -> dict:
             raise ValueError(f"Lender client_share_pct must be 0–25 (got {cs})")
         row["client_share_pct"] = round(cs, 3)
         row["settle_days"] = max(0, int(row.get("settle_days") or 7))
+        row["lender"] = (row.get("lender") or "").strip()
+        row["effective_from"] = (row.get("effective_from") or "2026-01-01")[:10]
+
+    for row in clean.get("lender_limits") or []:
+        lim = float(row.get("limit") or 0)
+        if lim < 0:
+            raise ValueError(f"Lender limit cannot be negative (got {lim})")
+        row["limit"] = round(lim, 2)
         row["lender"] = (row.get("lender") or "").strip()
         row["effective_from"] = (row.get("effective_from") or "2026-01-01")[:10]
 
@@ -1219,3 +1237,91 @@ def save_standards(standards_map: dict, username: str, note: str = "") -> dict:
         (username, (note or "Updated benchmark standards")[:240], json.dumps(clean)),
     )
     return {"ok": True, "standards": clean["standards"]}
+
+
+def lender_limits_page(d0=None, d1=None) -> dict:
+    """How much of each lender's agreed limit is left for disbursal.
+
+    The limit is a commercial arrangement, not a system fact: nothing in
+    RapidMoney's database says what a lender has agreed to fund. It is
+    configured in the rules store and compared here against money actually
+    disbursed, so the page is only as current as the last time someone updated
+    the rules -- which is why an unset limit is reported as unset rather than
+    silently treated as zero headroom.
+
+    Used is gross disbursed in the window, counted on disbursed_at, so it lines
+    up with the Disbursals page rather than with applications.
+    """
+    from app.services.rpm_analytics import DISBURSED_STATES, _range, _params
+
+    rules = current_rules()
+    limits = {
+        (r.get("lender") or "").strip(): r
+        for r in (rules.get("lender_limits") or [])
+        if (r.get("lender") or "").strip()
+    }
+
+    rows = rpm_query(f"""
+        SELECT l.lender_name                              AS lender,
+               COUNT(*)                                   AS disbursals,
+               COALESCE(SUM(d.amount), 0)                 AS used,
+               COALESCE(SUM(d.net_disbursed_amount), 0)   AS net
+        FROM rapidmoney_loan_disbursement_table d
+        JOIN rapidmoney_loans_table l ON l.loan_id = d.loan_id
+        WHERE d.status = 'completed' AND l.status = ANY(%(disb)s)
+          AND d.disbursed_at IS NOT NULL AND {_range('d.disbursed_at')}
+        GROUP BY 1
+        ORDER BY 3 DESC
+    """, {**_params(d0, d1), "disb": list(DISBURSED_STATES)})
+
+    out, total_limit, total_used = [], 0.0, 0.0
+    seen = set()
+    for r in rows:
+        name = r["lender"] or "(unnamed)"
+        seen.add(name)
+        cfg = limits.get(name)
+        limit = float((cfg or {}).get("limit") or 0)
+        used = float(r["used"] or 0)
+        total_used += used
+        total_limit += limit
+        out.append({
+            "lender": name,
+            "limit": limit if limit else None,
+            "configured": bool(cfg) and limit > 0,
+            "effective_from": (cfg or {}).get("effective_from"),
+            "disbursals": int(r["disbursals"] or 0),
+            "used": used,
+            "net": float(r["net"] or 0),
+            "headroom": round(limit - used, 2) if limit else None,
+            "utilisation_pct": round(used / limit * 100, 1) if limit else None,
+            "breached": bool(limit) and used > limit,
+        })
+
+    # A lender with a limit but no disbursals in the window still belongs on
+    # the page: nothing drawn is a fact about the lender, not a missing row.
+    for name, cfg in limits.items():
+        if name in seen:
+            continue
+        limit = float(cfg.get("limit") or 0)
+        total_limit += limit
+        out.append({
+            "lender": name, "limit": limit if limit else None,
+            "configured": limit > 0, "effective_from": cfg.get("effective_from"),
+            "disbursals": 0, "used": 0.0, "net": 0.0,
+            "headroom": limit if limit else None,
+            "utilisation_pct": 0.0 if limit else None, "breached": False,
+        })
+
+    out.sort(key=lambda x: (-(x["utilisation_pct"] or -1), -x["used"]))
+    configured = [x for x in out if x["configured"]]
+    return {
+        "rows": out,
+        "total_limit": total_limit,
+        "total_used": total_used,
+        "total_headroom": round(total_limit - total_used, 2) if total_limit else None,
+        "utilisation_pct": round(total_used / total_limit * 100, 1) if total_limit else None,
+        "configured_count": len(configured),
+        "unconfigured_count": len(out) - len(configured),
+        "breached_count": sum(1 for x in out if x["breached"]),
+        "rules_version": rules.get("_version"),
+    }

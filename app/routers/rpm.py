@@ -1221,3 +1221,14 @@ def bi_export(
         media_type=media,
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@router.get("/lending/limits")
+def lending_limits(date_from: str | None = Query(None), date_to: str | None = Query(None)):
+    """How much of each lender's agreed limit is left for disbursal.
+
+    Deliberately not lender-filtered: the page IS the comparison across
+    lenders, and filtering to one would answer a question nobody asks here.
+    """
+    return cached_endpoint(_key("lendlimits", date_from, date_to, None),
+                           lambda: _guard(lambda: money.lender_limits_page(date_from, date_to)))
