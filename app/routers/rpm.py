@@ -1312,6 +1312,17 @@ def funnel_repeat_gap(date_from: str | None = Query(None), date_to: str | None =
                            lambda: _guard(lambda: repeat_svc.repeat_return_gap(date_from, date_to)))
 
 
+@router.get("/funnel/sequential")
+def funnel_sequential(date_from: str | None = Query(None), date_to: str | None = Query(None)):
+    """Sequential drop-off from the assessment fee to disbursement.
+
+    Anchored on the fee, so it does not depend on the pre-A.F. step ordering
+    that is still unsettled against RapidMoney's own funnel.
+    """
+    return cached_endpoint(_key("seqdrop", date_from, date_to, None),
+                           lambda: _guard(lambda: repeat_svc.sequential_dropoff(date_from, date_to)))
+
+
 # ── Warming the heavy period reports ────────────────────────────────────────
 
 def warm_period_reports() -> dict[str, str]:
