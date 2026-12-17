@@ -13,6 +13,10 @@ two programmes, but nothing in the data says so, and merging two names on a
 hunch is how a dashboard starts reporting a number nobody can reconcile.
 They are reported separately and whoever knows the commercials can say.
 
+repeat_count on the fee report is ZERO-BASED -- 0 is a borrower's first
+loan -- so a repeat is >= 1. Reading it as one-based understates every
+partner's repeat share.
+
 Money is followed through `application_id`, the join key the rest of the
 dashboard uses, so a partner's disbursals are the loans its own leads took.
 """
@@ -79,7 +83,7 @@ def partner_league(d0=None, d1=None, limit: int = 40) -> list[dict]:
                COUNT(*)                                             AS af_payments,
                COALESCE(SUM(a.payable_amount), 0)                   AS af_amount,
                COUNT(DISTINCT a.customer_id)                        AS customers,
-               COUNT(*) FILTER (WHERE a.repeat_count > 1)           AS repeat_af,
+               COUNT(*) FILTER (WHERE a.repeat_count >= 1)          AS repeat_af,
                COUNT(*) FILTER (WHERE l.status = ANY(%(disb)s))     AS disbursed,
                COALESCE(SUM(d.amount) FILTER (WHERE d.status = 'completed'), 0) AS disb_amount,
                COUNT(*) FILTER (WHERE l.status = 'rejected')        AS rejected,

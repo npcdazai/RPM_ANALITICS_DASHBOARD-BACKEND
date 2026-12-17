@@ -33,6 +33,15 @@ from app.services.rpm_analytics import DISBURSED_STATES, _pct
 _TODAY = "CURRENT_DATE"
 _YDAY = "(CURRENT_DATE - 1)"
 
+# How recent a ready_for_disbursement loan must be to count as a live queue
+# rather than backlog. 14 days, matched to RapidMoney's own dashboard: at 7
+# days we reported 707 against their 737, at 14 we get 738 against 737. The
+# figure is an operational convention, not a fact in the data, so it is
+# pinned here and matched rather than guessed.
+RFD_WINDOW_DAYS = 14
+# Past this a loan in a "ready" state is abandoned, not pending.
+RFD_STALE_DAYS = 90
+
 
 def _win(col: str) -> tuple[str, str]:
     """(today, yesterday) predicates for a timestamp column, IST days."""
@@ -70,18 +79,22 @@ def today_snapshot() -> dict:
           AND t.completed_at IS NOT NULL AND t.completed_at >= {_YDAY}
     """)
 
-    # First-time vs repeat comes from the fee report's own repeat_count, which
-    # is the lender's count of the borrower's journeys -- not re-derived here,
-    # so the split agrees with what RapidMoney itself reports.
+    # First-time vs repeat comes from the fee report's own repeat_count.
+    #
+    # That column is ZERO-BASED: 0 is the borrower's first loan, 1 their
+    # second. Reading it as one-based filed everyone on their second loan
+    # under first-time and halved the repeat share (129 vs 269 on the day this
+    # was found). Verified against RapidMoney's own dashboard, which reports
+    # 266 repeat for the same window.
     a_t = "a.date = CURRENT_DATE"
     a_y = "a.date = CURRENT_DATE - 1"
     split = rpm_one(f"""
-        SELECT COUNT(*) FILTER (WHERE {a_t} AND COALESCE(a.repeat_count,1) <= 1) AS t_first,
-               COUNT(*) FILTER (WHERE {a_t} AND a.repeat_count > 1)              AS t_repeat,
-               COALESCE(SUM(a.payable_amount) FILTER (WHERE {a_t} AND COALESCE(a.repeat_count,1) <= 1), 0) AS t_first_amt,
-               COALESCE(SUM(a.payable_amount) FILTER (WHERE {a_t} AND a.repeat_count > 1), 0)              AS t_repeat_amt,
-               COALESCE(SUM(a.payable_amount) FILTER (WHERE {a_y} AND COALESCE(a.repeat_count,1) <= 1), 0) AS y_first_amt,
-               COALESCE(SUM(a.payable_amount) FILTER (WHERE {a_y} AND a.repeat_count > 1), 0)              AS y_repeat_amt
+        SELECT COUNT(*) FILTER (WHERE {a_t} AND COALESCE(a.repeat_count,0) = 0) AS t_first,
+               COUNT(*) FILTER (WHERE {a_t} AND a.repeat_count >= 1)             AS t_repeat,
+               COALESCE(SUM(a.payable_amount) FILTER (WHERE {a_t} AND COALESCE(a.repeat_count,0) = 0), 0) AS t_first_amt,
+               COALESCE(SUM(a.payable_amount) FILTER (WHERE {a_t} AND a.repeat_count >= 1), 0)             AS t_repeat_amt,
+               COALESCE(SUM(a.payable_amount) FILTER (WHERE {a_y} AND COALESCE(a.repeat_count,0) = 0), 0) AS y_first_amt,
+               COALESCE(SUM(a.payable_amount) FILTER (WHERE {a_y} AND a.repeat_count >= 1), 0)             AS y_repeat_amt
         FROM rapidmoney_assessment_fee_report a
         WHERE a.date >= CURRENT_DATE - 1
     """)
@@ -117,17 +130,17 @@ def today_snapshot() -> dict:
     # of 1,234 loans frozen in a "ready" state is a finding in its own right,
     # and a dashboard that silently filters it away hides the problem.
     rfd = rpm_one("""
-        SELECT COUNT(*) FILTER (WHERE l.application_date >= CURRENT_DATE - 7)   AS queued,
-               COALESCE(SUM(d.amount) FILTER (WHERE l.application_date >= CURRENT_DATE - 7), 0) AS queued_amt,
+        SELECT COUNT(*) FILTER (WHERE l.application_date >= CURRENT_DATE - %(win)s)   AS queued,
+               COALESCE(SUM(d.amount) FILTER (WHERE l.application_date >= CURRENT_DATE - %(win)s), 0) AS queued_amt,
                COUNT(*)                                                          AS all_queued,
                COALESCE(SUM(d.amount), 0)                                        AS all_amt,
-               COUNT(*) FILTER (WHERE l.application_date < CURRENT_DATE - 90)    AS stale,
-               COALESCE(SUM(d.amount) FILTER (WHERE l.application_date < CURRENT_DATE - 90), 0) AS stale_amt
+               COUNT(*) FILTER (WHERE l.application_date < CURRENT_DATE - %(stale)s)    AS stale,
+               COALESCE(SUM(d.amount) FILTER (WHERE l.application_date < CURRENT_DATE - %(stale)s), 0) AS stale_amt
         FROM rapidmoney_loans_table l
         LEFT JOIN rapidmoney_loan_disbursement_table d
                ON d.loan_id = l.loan_id AND d.status = 'pending'
         WHERE l.status = 'ready_for_disbursement'
-    """)
+    """, {"win": RFD_WINDOW_DAYS, "stale": RFD_STALE_DAYS})
 
     t_first, t_repeat = int(split["t_first"] or 0), int(split["t_repeat"] or 0)
     return {
@@ -158,6 +171,7 @@ def today_snapshot() -> dict:
             # Frozen 90+ days: not a queue, a backlog worth chasing.
             "stale": int(rfd["stale"] or 0),
             "stale_amount": float(rfd["stale_amt"] or 0),
+            "window_days": RFD_WINDOW_DAYS,
         },
     }
 
