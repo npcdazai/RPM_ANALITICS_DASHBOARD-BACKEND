@@ -1368,13 +1368,39 @@ def _reached_idx(current_step: str | None, overall_status: str | None) -> int:
 
 def journey_funnel(d0=None, d1=None, lender=None) -> dict:
     """Cumulative step funnel, outcome/rejection breakdown, and completed-journey turnaround."""
+    # One row per PERSON, at their furthest step -- not one per workflow.
+    #
+    # 141,914 people have started more than one journey, so counting workflows
+    # put 4,738,932 at the sign-up step while the Sign Ups KPI on every other
+    # page said 4,597,018. A dashboard whose funnel contradicts its own
+    # headline is worse than one that is merely imprecise, and the funnel is
+    # the side that was wrong: it asks how far people get, so it has to count
+    # people.
+    #
+    # A user's representative journey is their best outcome first (completed
+    # beats rejected beats in-progress), then their furthest step, so somebody
+    # who abandoned one application and completed another counts as completed.
+    step_order_values = ", ".join(
+        f"('{code}', {i})" for i, (code, _) in enumerate(JOURNEY_STEPS)
+    )
     step_rows = rpm_query(f"""
-        SELECT w.current_step,
-               w.overall_status,
-               COUNT(*) AS n
-        FROM rapidmoney_workflows_table w
-        WHERE {_range('w.workflow_started_at')} AND {_WF_LENDER}
-        GROUP BY 1, 2
+        WITH ord(code, idx) AS (VALUES {step_order_values}),
+        per_user AS (
+            -- DISTINCT ON picks each user's representative row in one sorted
+            -- pass; ARRAY_AGG over the same grouping took 64s.
+            SELECT DISTINCT ON (w.user_id)
+                   w.user_id, w.current_step, w.overall_status
+            FROM rapidmoney_workflows_table w
+            LEFT JOIN ord o ON o.code = w.current_step
+            WHERE {_range('w.workflow_started_at')} AND {_WF_LENDER}
+            ORDER BY w.user_id,
+                     CASE w.overall_status WHEN 'completed' THEN 2
+                                           WHEN 'rejected'  THEN 1
+                                           ELSE 0 END DESC,
+                     COALESCE(o.idx, -1) DESC
+        )
+        SELECT current_step, overall_status, COUNT(*) AS n
+        FROM per_user GROUP BY 1, 2
     """, _params(d0, d1, lender))
 
     tat_rows = rpm_query(f"""

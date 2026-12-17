@@ -1344,6 +1344,10 @@ def warm_period_reports() -> dict[str, str]:
         (f"rpm_perf_quarterly:{day}:matched:7:True:None:{today_str}",
          lambda: perf.period_report("quarterly", quarter=day, mode="matched",
                                     follow=7, complete_only=True)),
+        # The journey funnel is 22s cold: it resolves one representative
+        # workflow per user across 4.7M rows.
+        (_key("jfunnel", None, None, None),
+         lambda: svc.journey_funnel(None, None, None)),
         (f"rpm_perf_yearly:fy:None:ytd:True:None:{today_str}",
          lambda: perf.period_report("yearly", year_type="fy", year=None,
                                     mode="ytd", complete_only=True)),
