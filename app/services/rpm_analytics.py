@@ -20,6 +20,7 @@ from __future__ import annotations
 import re
 
 from app.core.rpm_db import rpm_query, rpm_one
+from app.services.rpm_channels import channel_predicate
 
 # Loan states that only exist after money has moved.
 DISBURSED_STATES = ("active", "closed", "overdue")
@@ -37,14 +38,14 @@ def _range(col: str) -> str:
     return _RANGE.format(col=col)
 
 
-def _params(d0, d1, lender=None):
-    return {"d0": d0, "d1": d1, "lender": lender}
+def _params(d0, d1, lender=None, channel=None):
+    return {"d0": d0, "d1": d1, "lender": lender, "channel": channel}
 
 
 _LENDER = "(%(lender)s::text IS NULL OR l.lender_name = %(lender)s)"
 
 
-def overview(d0=None, d1=None, lender=None) -> dict:
+def overview(d0=None, d1=None, lender=None, channel=None) -> dict:
     """Headline funnel: applications -> approved -> disbursed, with money."""
     row = rpm_one(f"""
         SELECT COUNT(*)                                                      AS applications,
@@ -62,7 +63,8 @@ def overview(d0=None, d1=None, lender=None) -> dict:
                         FILTER (WHERE l.status IN ('active','overdue')), 0)  AS outstanding
         FROM rapidmoney_loans_table l
         WHERE {_range('l.application_date')} AND {_LENDER}
-    """, {**_params(d0, d1, lender), "disb": list(DISBURSED_STATES), "pre": list(PRE_DISBURSAL_STATES)})
+          AND {channel_predicate('l.application_id')}
+    """, {**_params(d0, d1, lender, channel), "disb": list(DISBURSED_STATES), "pre": list(PRE_DISBURSAL_STATES)})
 
     money = rpm_one(f"""
         SELECT COUNT(*)                                   AS disbursals,
@@ -73,7 +75,8 @@ def overview(d0=None, d1=None, lender=None) -> dict:
         JOIN rapidmoney_loans_table l ON l.loan_id = d.loan_id
         WHERE d.status = 'completed' AND l.status = ANY(%(disb)s)
           AND {_range('d.disbursed_at')} AND {_LENDER}
-    """, {**_params(d0, d1, lender), "disb": list(DISBURSED_STATES)})
+          AND {channel_predicate('l.application_id')}
+    """, {**_params(d0, d1, lender, channel), "disb": list(DISBURSED_STATES)})
 
     # Sign-ups are registrations, a far larger population than applications:
     # over any 30 days roughly 258k people sign up and 36k reach a lender. They

@@ -24,6 +24,7 @@ from app.services import (
     rpm_money as money,
     rpm_ops as ops,
     rpm_partners as partners,
+    rpm_channels as channels_svc,
     rpm_repeat as repeat_svc,
     rpm_today as today_svc,
     rpm_performance as perf,
@@ -49,10 +50,10 @@ def _key(name: str, date_from, date_to, lender) -> str:
 
 @router.get("/overview")
 def overview(date_from: str | None = Query(None), date_to: str | None = Query(None),
-             lender: str | None = Query(None)):
+             lender: str | None = Query(None), channel: str | None = Query(None)):
     """Headline funnel and money: applications, approvals, disbursals, book."""
-    return cached_endpoint(_key("overview", date_from, date_to, lender),
-                           lambda: _guard(lambda: svc.overview(date_from, date_to, lender)))
+    return cached_endpoint(f"{_key('overview', date_from, date_to, lender)}:{channel}",
+                           lambda: _guard(lambda: svc.overview(date_from, date_to, lender, channel)))
 
 
 @router.get("/status-breakdown")
@@ -1355,3 +1356,14 @@ def warm_period_reports() -> dict[str, str]:
         except Exception as exc:                       # one slow report must not
             out[key.split(":")[0]] = f"failed: {exc}"  # stop the others warming
     return out
+
+
+@router.get("/channels")
+def channels_list(date_from: str | None = Query(None), date_to: str | None = Query(None)):
+    """Acquisition channels worth filtering by, busiest first.
+
+    Scoped to channels that actually produced loans: a dropdown of every
+    utm_source ever seen is a dropdown nobody can use.
+    """
+    return cached_endpoint(_key("channels", date_from, date_to, None),
+                           lambda: _guard(lambda: channels_svc.channels(date_from, date_to)))
