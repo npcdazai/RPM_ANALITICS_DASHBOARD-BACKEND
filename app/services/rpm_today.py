@@ -106,11 +106,23 @@ def today_snapshot() -> dict:
         FROM rapidmoney_repayment_report r WHERE r.payment_date >= CURRENT_DATE - 1
     """)
 
+    # "Ready for disbursement" has to mean money about to go out of the door.
+    # The raw queue does not: 1,234 of 2,279 loans in this state are 90+ days
+    # old (Rs 1.04 Cr of the Rs 1.84 Cr), abandoned rather than pending.
+    # Headlining the lot reads as Rs 1.8 Cr about to disburse when roughly
+    # Rs 53 L is actually live.
+    #
+    # So the headline is the actionable window -- applied in the last 7 days --
+    # and the stale tail is returned beside it rather than dropped. A backlog
+    # of 1,234 loans frozen in a "ready" state is a finding in its own right,
+    # and a dashboard that silently filters it away hides the problem.
     rfd = rpm_one("""
-        SELECT COUNT(*)                                                           AS queued,
-               COALESCE(SUM(d.amount), 0)                                         AS queued_amt,
-               COUNT(*) FILTER (WHERE l.application_date >= CURRENT_DATE - 7)     AS recent,
-               COALESCE(SUM(d.amount) FILTER (WHERE l.application_date >= CURRENT_DATE - 7), 0) AS recent_amt
+        SELECT COUNT(*) FILTER (WHERE l.application_date >= CURRENT_DATE - 7)   AS queued,
+               COALESCE(SUM(d.amount) FILTER (WHERE l.application_date >= CURRENT_DATE - 7), 0) AS queued_amt,
+               COUNT(*)                                                          AS all_queued,
+               COALESCE(SUM(d.amount), 0)                                        AS all_amt,
+               COUNT(*) FILTER (WHERE l.application_date < CURRENT_DATE - 90)    AS stale,
+               COALESCE(SUM(d.amount) FILTER (WHERE l.application_date < CURRENT_DATE - 90), 0) AS stale_amt
         FROM rapidmoney_loans_table l
         LEFT JOIN rapidmoney_loan_disbursement_table d
                ON d.loan_id = l.loan_id AND d.status = 'pending'
@@ -136,8 +148,17 @@ def today_snapshot() -> dict:
                        "yesterday": int(disb["yday"] or 0), "yesterday_amount": float(disb["yday_amt"] or 0)},
         "repayments": {"today": int(rep["today"] or 0), "today_amount": float(rep["today_amt"] or 0),
                        "yesterday": int(rep["yday"] or 0), "yesterday_amount": float(rep["yday_amt"] or 0)},
-        "rfd": {"queued": int(rfd["queued"] or 0), "queued_amount": float(rfd["queued_amt"] or 0),
-                "recent": int(rfd["recent"] or 0), "recent_amount": float(rfd["recent_amt"] or 0)},
+        "rfd": {
+            # Actionable: applied within 7 days and still ready.
+            "queued": int(rfd["queued"] or 0),
+            "queued_amount": float(rfd["queued_amt"] or 0),
+            # Everything in the state, however old.
+            "all_queued": int(rfd["all_queued"] or 0),
+            "all_amount": float(rfd["all_amt"] or 0),
+            # Frozen 90+ days: not a queue, a backlog worth chasing.
+            "stale": int(rfd["stale"] or 0),
+            "stale_amount": float(rfd["stale_amt"] or 0),
+        },
     }
 
 
