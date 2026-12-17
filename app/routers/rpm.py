@@ -23,6 +23,7 @@ from app.services import (
     rpm_filters as bi_f,
     rpm_money as money,
     rpm_ops as ops,
+    rpm_partners as partners,
     rpm_performance as perf,
 )
 
@@ -1232,3 +1233,35 @@ def lending_limits(date_from: str | None = Query(None), date_to: str | None = Qu
     """
     return cached_endpoint(_key("lendlimits", date_from, date_to, None),
                            lambda: _guard(lambda: money.lender_limits_page(date_from, date_to)))
+
+
+# ── Channel partners ────────────────────────────────────────────────────────
+
+@router.get("/partners/summary")
+def partners_summary(date_from: str | None = Query(None), date_to: str | None = Query(None)):
+    """How much of the fee book arrives through partners rather than direct."""
+    return cached_endpoint(_key("pnrsum", date_from, date_to, None),
+                           lambda: _guard(lambda: partners.partner_summary(date_from, date_to)))
+
+
+@router.get("/partners/league")
+def partners_league(date_from: str | None = Query(None), date_to: str | None = Query(None),
+                    limit: int = Query(40, ge=1, le=200)):
+    """Per partner: fees brought in, and what those leads went on to borrow."""
+    return cached_endpoint(f"rpm_pnrleague:{date_from}:{date_to}:{limit}",
+                           lambda: _guard(lambda: partners.partner_league(date_from, date_to, limit)))
+
+
+@router.get("/partners/daily")
+def partners_daily(date_from: str | None = Query(None), date_to: str | None = Query(None)):
+    """Partner-sourced versus direct fees per day."""
+    return cached_endpoint(_key("pnrdaily", date_from, date_to, None),
+                           lambda: _guard(lambda: partners.partner_daily(date_from, date_to)))
+
+
+@router.get("/partners/payouts")
+def partners_payouts(date_from: str | None = Query(None), date_to: str | None = Query(None),
+                     limit: int = Query(40, ge=1, le=200)):
+    """Estimated AF share owed per partner, from the configured rules."""
+    return cached_endpoint(f"rpm_pnrpay:{date_from}:{date_to}:{limit}",
+                           lambda: _guard(lambda: partners.partner_payouts(date_from, date_to, limit)))
