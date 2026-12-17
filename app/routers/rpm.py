@@ -58,25 +58,25 @@ def overview(date_from: str | None = Query(None), date_to: str | None = Query(No
 
 @router.get("/status-breakdown")
 def status_breakdown(date_from: str | None = Query(None), date_to: str | None = Query(None),
-                     lender: str | None = Query(None)):
+                     lender: str | None = Query(None), channel: str | None = Query(None)):
     """Every loan state with applications, distinct customers and share."""
-    return cached_endpoint(_key("status", date_from, date_to, lender),
-                           lambda: _guard(lambda: svc.status_breakdown(date_from, date_to, lender)))
+    return cached_endpoint(f"{_key('status', date_from, date_to, lender)}:{channel}",
+                           lambda: _guard(lambda: svc.status_breakdown(date_from, date_to, lender, channel)))
 
 
 @router.get("/lenders/performance")
-def lender_performance(date_from: str | None = Query(None), date_to: str | None = Query(None)):
+def lender_performance(date_from: str | None = Query(None), date_to: str | None = Query(None), channel: str | None = Query(None)):
     """One row per lender. Not lender-filtered -- it IS the lender comparison."""
-    return cached_endpoint(_key("lenderperf", date_from, date_to, None),
-                           lambda: _guard(lambda: svc.lender_performance(date_from, date_to)))
+    return cached_endpoint(f"{_key('lenderperf', date_from, date_to, None)}:{channel}",
+                           lambda: _guard(lambda: svc.lender_performance(date_from, date_to, channel)))
 
 
 @router.get("/trends/daily")
 def daily_trend(date_from: str | None = Query(None), date_to: str | None = Query(None),
-                lender: str | None = Query(None)):
+                lender: str | None = Query(None), channel: str | None = Query(None)):
     """Applications and disbursals per IST day, each on its own event date."""
-    return cached_endpoint(_key("daily", date_from, date_to, lender),
-                           lambda: _guard(lambda: svc.daily_trend(date_from, date_to, lender)))
+    return cached_endpoint(f"{_key('daily', date_from, date_to, lender)}:{channel}",
+                           lambda: _guard(lambda: svc.daily_trend(date_from, date_to, lender, channel)))
 
 
 @router.get("/filters")

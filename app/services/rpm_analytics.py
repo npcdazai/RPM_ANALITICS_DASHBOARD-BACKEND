@@ -126,7 +126,7 @@ def _pct(n, d):
     return round(100.0 * n / d, 2) if d else None
 
 
-def status_breakdown(d0=None, d1=None, lender=None) -> list[dict]:
+def status_breakdown(d0=None, d1=None, lender=None, channel=None) -> list[dict]:
     """Every loan state with its share, applications and distinct customers."""
     rows = rpm_query(f"""
         SELECT l.status,
@@ -134,8 +134,9 @@ def status_breakdown(d0=None, d1=None, lender=None) -> list[dict]:
                COUNT(DISTINCT l.customer_id) AS customers
         FROM rapidmoney_loans_table l
         WHERE {_range('l.application_date')} AND {_LENDER}
+          AND {channel_predicate('l.application_id')}
         GROUP BY 1 ORDER BY 2 DESC
-    """, _params(d0, d1, lender))
+    """, _params(d0, d1, lender, channel))
     total = sum(int(r["applications"]) for r in rows) or 0
     return [{"status": r["status"] or "unknown",
              "applications": int(r["applications"]),
@@ -143,7 +144,7 @@ def status_breakdown(d0=None, d1=None, lender=None) -> list[dict]:
              "pct": _pct(r["applications"], total)} for r in rows]
 
 
-def lender_performance(d0=None, d1=None) -> list[dict]:
+def lender_performance(d0=None, d1=None, channel=None) -> list[dict]:
     """One row per lender: volume, approvals, rejections, money, conversion."""
     rows = rpm_query(f"""
         SELECT COALESCE(l.lender_name, 'Not assigned')                  AS lender,
@@ -156,8 +157,9 @@ def lender_performance(d0=None, d1=None) -> list[dict]:
                         FILTER (WHERE l.status IN ('active','overdue')), 0) AS outstanding
         FROM rapidmoney_loans_table l
         WHERE {_range('l.application_date')}
+          AND {channel_predicate('l.application_id')}
         GROUP BY 1 ORDER BY 2 DESC
-    """, {**_params(d0, d1), "disb": list(DISBURSED_STATES)})
+    """, {**_params(d0, d1, None, channel), "disb": list(DISBURSED_STATES)})
     out = []
     for r in rows:
         apps = int(r["applications"])
@@ -170,7 +172,7 @@ def lender_performance(d0=None, d1=None) -> list[dict]:
     return out
 
 
-def daily_trend(d0=None, d1=None, lender=None) -> list[dict]:
+def daily_trend(d0=None, d1=None, lender=None, channel=None) -> list[dict]:
     """Applications and disbursals per IST day, on their own event dates."""
     return [{"day": str(r["day"]), "applications": int(r["applications"]),
              "disbursals": int(r["disbursals"]), "amount": float(r["amount"])}
@@ -179,6 +181,7 @@ def daily_trend(d0=None, d1=None, lender=None) -> list[dict]:
             SELECT l.application_date::date AS day, COUNT(*) AS applications
             FROM rapidmoney_loans_table l
             WHERE l.application_date IS NOT NULL AND {_range('l.application_date')} AND {_LENDER}
+              AND {channel_predicate('l.application_id')}
             GROUP BY 1
         ), d AS (
             SELECT d.disbursed_at::date AS day, COUNT(*) AS disbursals,
@@ -187,6 +190,7 @@ def daily_trend(d0=None, d1=None, lender=None) -> list[dict]:
             JOIN rapidmoney_loans_table l ON l.loan_id = d.loan_id
             WHERE d.status = 'completed' AND d.disbursed_at IS NOT NULL
               AND {_range('d.disbursed_at')} AND {_LENDER}
+              AND {channel_predicate('l.application_id')}
             GROUP BY 1
         )
         SELECT COALESCE(a.day, d.day)             AS day,
@@ -195,7 +199,7 @@ def daily_trend(d0=None, d1=None, lender=None) -> list[dict]:
                COALESCE(d.amount, 0)              AS amount
         FROM a FULL OUTER JOIN d ON d.day = a.day
         ORDER BY 1
-    """, _params(d0, d1, lender))]
+    """, _params(d0, d1, lender, channel))]
 
 
 def lenders() -> list[str]:
