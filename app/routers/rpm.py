@@ -24,6 +24,7 @@ from app.services import (
     rpm_money as money,
     rpm_ops as ops,
     rpm_partners as partners,
+    rpm_repeat as repeat_svc,
     rpm_today as today_svc,
     rpm_performance as perf,
 )
@@ -1288,3 +1289,69 @@ def today_breakdown():
 def today_hourly():
     """Sign-ups per IST hour, today against yesterday."""
     return cached_endpoint("rpm_today_hourly", lambda: _guard(today_svc.today_hourly))
+
+
+# ── Repeat customers ────────────────────────────────────────────────────────
+
+@router.get("/funnel/repeat")
+def funnel_repeat(date_from: str | None = Query(None), date_to: str | None = Query(None)):
+    """Of customers who repaid, how many came back and how far they got.
+
+    Not lender-filtered: a customer can repay one lender and return through
+    another, and filtering would drop exactly the journeys worth seeing.
+    """
+    return cached_endpoint(_key("repeatfunnel", date_from, date_to, None),
+                           lambda: _guard(lambda: repeat_svc.repeat_funnel(date_from, date_to)))
+
+
+@router.get("/funnel/repeat-gap")
+def funnel_repeat_gap(date_from: str | None = Query(None), date_to: str | None = Query(None)):
+    """How soon repeat customers come back, in bands."""
+    return cached_endpoint(_key("repeatgap", date_from, date_to, None),
+                           lambda: _guard(lambda: repeat_svc.repeat_return_gap(date_from, date_to)))
+
+
+# ── Warming the heavy period reports ────────────────────────────────────────
+
+def warm_period_reports() -> dict[str, str]:
+    """Build the default Daily/Monthly/Quarterly/Yearly reports into the cache.
+
+    Cold, these cost 28-42s: each scans ~13 months across seven multi-million
+    row tables, because the monthly report alone carries twelve months of
+    history. Warm, they answer in ~15ms. Nothing in between is reachable --
+    the work is the work -- so the only question is who waits for it, and it
+    should not be a person looking at a spinner.
+
+    The cache key carries today's date, so the entries roll at IST midnight.
+    This is therefore run on a schedule, not once at startup.
+
+    Keys are built the same way the routes build them; if a route's defaults
+    change this warms a key nobody reads, which costs a little time and
+    misleads nobody. The parity test keeps the two in step.
+    """
+    today_str = perf.now_ist().date().isoformat()
+    day = _valid_day(None)
+    jobs = [
+        (f"rpm_perf_daily:{day}:dod:disbursed:14:7:True:None:{today_str}",
+         lambda: perf.period_report("daily", day=day, cmp="dod", best_by="disbursed",
+                                    hist_n=14, follow=7, complete_only=True)),
+        (f"rpm_perf_monthly:None:matched:7:True:None:{today_str}",
+         lambda: perf.period_report("monthly", month=None, mode="matched",
+                                    follow=7, complete_only=True)),
+        # Bound once: calling _valid_day twice could straddle IST midnight and
+        # warm a key the route will never build.
+        (f"rpm_perf_quarterly:{day}:matched:7:True:None:{today_str}",
+         lambda: perf.period_report("quarterly", quarter=day, mode="matched",
+                                    follow=7, complete_only=True)),
+        (f"rpm_perf_yearly:fy:None:ytd:True:None:{today_str}",
+         lambda: perf.period_report("yearly", year_type="fy", year=None,
+                                    mode="ytd", complete_only=True)),
+    ]
+    out: dict[str, str] = {}
+    for key, build in jobs:
+        try:
+            cached_endpoint(key, build, heavy=True)
+            out[key.split(":")[0]] = "ok"
+        except Exception as exc:                       # one slow report must not
+            out[key.split(":")[0]] = f"failed: {exc}"  # stop the others warming
+    return out

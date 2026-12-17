@@ -35,6 +35,11 @@ _PROTECTED = [Depends(require_role(Role.VIEWER))]
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("rpm")
 
+# Re-warm well inside an hour so the first visitor after IST midnight finds
+# the cache already built rather than paying the 40 s cold cost.
+_WARM_EVERY_SECONDS = 15 * 60
+_shutdown = threading.Event()
+
 
 @asynccontextmanager
 async def lifespan(app):
@@ -61,7 +66,36 @@ async def lifespan(app):
             logger.warning("RapidMoney pool not warmed (%s); first request will open it", exc)
 
     threading.Thread(target=_warm_rpm_pool, name="rpm-pool-warm", daemon=True).start()
+
+    # Build the heavy period reports into the cache before anyone asks for
+    # them. Cold they cost 28-42 s apiece -- the monthly one carries twelve
+    # months of history, so it scans ~13 months across seven large tables --
+    # and warm they answer in ~15 ms. The work cannot be made small, so the
+    # only choice is who waits for it, and it should not be a person watching
+    # a spinner with no idea the page takes forty seconds.
+    #
+    # Re-run on a loop rather than once: the cache key carries today's IST
+    # date, so every entry expires at midnight and the first visitor of the
+    # day would otherwise pay full price.
+    def _warm_period_reports():
+        from app.routers.rpm import warm_period_reports
+        while not _shutdown.wait(_WARM_EVERY_SECONDS):
+            try:
+                logger.info("period reports warmed: %s", warm_period_reports())
+            except Exception as exc:  # noqa: BLE001 - a warm miss is not fatal
+                logger.warning("period report warm failed (%s)", exc)
+
+    def _warm_period_reports_now():
+        try:
+            from app.routers.rpm import warm_period_reports
+            logger.info("period reports warmed at startup: %s", warm_period_reports())
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("period reports not warmed at startup (%s)", exc)
+
+    threading.Thread(target=_warm_period_reports_now, name="rpm-period-warm", daemon=True).start()
+    threading.Thread(target=_warm_period_reports, name="rpm-period-rewarm", daemon=True).start()
     yield
+    _shutdown.set()
     # Shutdown: stop the poller first so nothing opens a new connection while
     # the pool is closing, then hand every connection back. Without this a PM2
     # restart leaves the replica holding them until its own idle timeout.
