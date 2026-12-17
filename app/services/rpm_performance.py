@@ -980,6 +980,26 @@ def _multi_range_period_metrics(ranges: list[tuple[date, date]], lender: str | N
         WHERE w.workflow_started_at IS NOT NULL AND {_day_range_sql('w.workflow_started_at', 'lo', 'hi')} AND {_WF_L}
     """, params)
 
+    # 1b. Sign-ups: registrations, the real top of the funnel.
+    #
+    # Counted from rapidmoney_users_table so this matches the Sign Ups card on
+    # the Overview exactly. Deliberately NOT workflows: a person can start
+    # several journeys, so workflows (~283k/30d) run ahead of people (~258k),
+    # and labelling either "Sign Ups" while the other page shows the opposite
+    # number is how two dashboards stop agreeing.
+    #
+    # A user carries no lender -- nobody belongs to one until they apply -- so
+    # this ignores the lender filter and the payload flags it.
+    su_sel = ", ".join(
+        f"COUNT(*) FILTER ({filt(i, 'u.created_at')}) AS r{i}__signups"
+        for i in range(len(ranges))
+    )
+    su_row = rpm_one(f"""
+        SELECT {su_sel}
+        FROM rapidmoney_users_table u
+        WHERE u.created_at IS NOT NULL AND {_day_range_sql('u.created_at', 'lo', 'hi')}
+    """, params)
+
     # 2. Assessment fee payments
     af_sel = ", ".join(
         f"COUNT(*) FILTER ({filt(i, 't.completed_at')}) AS r{i}__af_paid, "
@@ -1064,6 +1084,7 @@ def _multi_range_period_metrics(ranges: list[tuple[date, date]], lender: str | N
     for i, (a, z) in enumerate(ranges):
         days_n = max(1, (z - a).days + 1) if z >= a else 1
         started = int(wf_row.get(f"r{i}__started") or 0)
+        signups = int(su_row.get(f"r{i}__signups") or 0)
         af_paid = int(af_row.get(f"r{i}__af_paid") or 0)
         af_amount = float(af_row.get(f"r{i}__af_amount") or 0)
         kyc_started = int(kyc_row.get(f"r{i}__kyc_started") or 0)
@@ -1084,6 +1105,10 @@ def _multi_range_period_metrics(ranges: list[tuple[date, date]], lender: str | N
         on_time = int(rep_row.get(f"r{i}__on_time") or 0)
 
         out.append({
+            "signups": signups,
+            "avg_signups_day": round(signups / days_n),
+            "signup_to_af_pct": _pct(af_paid, signups),
+            "signup_to_disb_pct": _pct(disbursed, signups),
             "started": started,
             "avg_started_day": round(started / days_n),
             "af_paid": af_paid,
@@ -1473,6 +1498,12 @@ def period_report(
         },
         "note": note,
         "kpis": {
+            "signups": A["signups"], "signups_prev": B["signups"] if has_prev else None,
+            "avg_signups_day": A["avg_signups_day"],
+            "signups_all_lenders": True,
+            "signup_to_af_pct": A["signup_to_af_pct"],
+            "signup_to_af_prev": B["signup_to_af_pct"] if has_prev else None,
+            "signup_to_disb_pct": A["signup_to_disb_pct"],
             "started": A["started"], "started_prev": B["started"] if has_prev else None,
             "avg_started_day": A["avg_started_day"],
             "af_paid": A["af_paid"], "af_prev": B["af_paid"] if has_prev else None,
