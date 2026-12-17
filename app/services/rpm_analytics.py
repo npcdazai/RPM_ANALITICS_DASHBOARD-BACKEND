@@ -75,10 +75,26 @@ def overview(d0=None, d1=None, lender=None) -> dict:
           AND {_range('d.disbursed_at')} AND {_LENDER}
     """, {**_params(d0, d1, lender), "disb": list(DISBURSED_STATES)})
 
+    # Sign-ups are registrations, a far larger population than applications:
+    # over any 30 days roughly 258k people sign up and 36k reach a lender. They
+    # are the true top of the funnel, so the disbursal rate that matters to the
+    # business is measured from here, not from applications.
+    #
+    # A user carries no lender -- nobody is "a FINTREE customer" until they
+    # apply -- so this count answers to the dates only and ignores the lender
+    # filter. The response says so via signups_all_lenders, and the card must
+    # label it, otherwise a lender-filtered page silently shows a global number.
+    signups = int((rpm_one(f"""
+        SELECT COUNT(*) AS n FROM rapidmoney_users_table u
+        WHERE {_range('u.created_at')}
+    """, _params(d0, d1)) or {}).get("n") or 0)
+
     apps = int(row.get("applications") or 0)
     disb = int(money.get("disbursals") or 0)
     gross = float(money.get("gross") or 0)
     return {
+        "signups": signups,
+        "signups_all_lenders": True,
         "applications": apps,
         "customers": int(row.get("customers") or 0),
         "approved": int(row.get("approved") or 0),
@@ -94,6 +110,11 @@ def overview(d0=None, d1=None, lender=None) -> dict:
         "approval_pct": _pct(row.get("approved"), apps),
         "rejection_pct": _pct(row.get("rejected"), apps),
         "disbursal_pct": _pct(disb, apps),
+        # From the top of the funnel, not from applications. Expect ~10%, an
+        # order of magnitude below disbursal_pct -- they answer different
+        # questions and must never be shown as one number.
+        "signup_to_disbursal_pct": _pct(disb, signups),
+        "application_rate_pct": _pct(apps, signups),
     }
 
 
