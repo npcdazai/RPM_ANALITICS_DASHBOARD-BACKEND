@@ -19,9 +19,19 @@ from __future__ import annotations
 from app.core.rpm_db import rpm_one, rpm_query
 from app.services.rpm_analytics import DISBURSED_STATES, _pct
 
-TZ = "Asia/Kolkata"
-_TODAY = f"(CURRENT_DATE AT TIME ZONE '{TZ}')"
-_YDAY = f"((CURRENT_DATE - 1) AT TIME ZONE '{TZ}')"
+# Day boundaries are compared naively against CURRENT_DATE, the same way the
+# period pages do it.
+#
+# The pool opens every connection with timezone=Asia/Kolkata and the stored
+# timestamps are already IST, so `col >= CURRENT_DATE` is the IST midnight we
+# want. Writing it as `CURRENT_DATE AT TIME ZONE 'Asia/Kolkata'` also works
+# today but only because the session is IST: under a UTC session the same
+# expression shifts the window by five and a half hours and silently drops
+# ~469 of today's sign-ups, while the period pages -- which compare naively --
+# would not move. Two pages disagreeing by a timezone is the kind of bug that
+# gets argued about rather than found, so both now use one form.
+_TODAY = "CURRENT_DATE"
+_YDAY = "(CURRENT_DATE - 1)"
 
 
 def _win(col: str) -> tuple[str, str]:
