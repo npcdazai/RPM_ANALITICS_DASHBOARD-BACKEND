@@ -1271,25 +1271,32 @@ def partners_payouts(date_from: str | None = Query(None), date_to: str | None = 
 
 
 # ── Today dashboard ─────────────────────────────────────────────────────────
+# Every key carries today's IST date. Without it these three held a fixed key
+# and went on serving yesterday's figures after midnight -- for as long as
+# nothing else invalidated the cache. The period reports already did this; it
+# was missed here.
 # Freshness comes from the cache layer's DB change signal, same as every other
 # endpoint; the page also polls, so a figure is never more than a tick stale.
 
 @router.get("/today/snapshot")
 def today_snapshot():
     """Every headline card for today, against yesterday."""
-    return cached_endpoint("rpm_today_snap", lambda: _guard(today_svc.today_snapshot))
+    return cached_endpoint(f"rpm_today_snap:{perf.now_ist().date().isoformat()}",
+                           lambda: _guard(today_svc.today_snapshot))
 
 
 @router.get("/today/breakdown")
 def today_breakdown():
     """Today by platform; web/app are null where the data cannot say."""
-    return cached_endpoint("rpm_today_break", lambda: _guard(today_svc.today_breakdown))
+    return cached_endpoint(f"rpm_today_break:{perf.now_ist().date().isoformat()}",
+                           lambda: _guard(today_svc.today_breakdown))
 
 
 @router.get("/today/hourly")
 def today_hourly():
     """Sign-ups per IST hour, today against yesterday."""
-    return cached_endpoint("rpm_today_hourly", lambda: _guard(today_svc.today_hourly))
+    return cached_endpoint(f"rpm_today_hourly:{perf.now_ist().date().isoformat()}",
+                           lambda: _guard(today_svc.today_hourly))
 
 
 # ── Repeat customers ────────────────────────────────────────────────────────

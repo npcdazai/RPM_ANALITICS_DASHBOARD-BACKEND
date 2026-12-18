@@ -177,10 +177,13 @@ def today_snapshot() -> dict:
 
 
 def today_breakdown() -> list[dict]:
-    """Today by platform. `web`/`app` are None where the data cannot say."""
+    """Today by platform AND by money. `web`/`app` are None where the data
+    cannot say; `amount` is always populated, because a count of disbursals
+    without the rupees behind it answers half the question."""
     f_t, _ = _win("t.completed_at")
     fees = rpm_one(f"""
         SELECT COUNT(*)                                            AS all_n,
+               COALESCE(SUM(t.amount), 0)                          AS amount,
                COUNT(*) FILTER (WHERE t.platform = 'web')          AS web,
                COUNT(*) FILTER (WHERE t.platform IN ('mobile','android','ios','app')) AS app
         FROM rapidmoney_transactions_table t
@@ -190,16 +193,24 @@ def today_breakdown() -> list[dict]:
     signups = rpm_one(f"SELECT COUNT(*) AS n FROM rapidmoney_users_table u WHERE u.created_at >= {_TODAY}")
     d_t, _ = _win("d.disbursed_at")
     disb = rpm_one(f"""
-        SELECT COUNT(*) AS n FROM rapidmoney_loan_disbursement_table d
+        SELECT COUNT(*)                                       AS n,
+               COALESCE(SUM(d.amount), 0)                     AS gross,
+               COALESCE(SUM(d.net_disbursed_amount), 0)       AS net
+        FROM rapidmoney_loan_disbursement_table d
         JOIN rapidmoney_loans_table l ON l.loan_id = d.loan_id
         WHERE d.status = 'completed' AND l.status = ANY(%(disb)s) AND {d_t}
     """, {"disb": list(DISBURSED_STATES)})
-    rep = rpm_one("SELECT COUNT(*) AS n FROM rapidmoney_repayment_report r WHERE r.payment_date = CURRENT_DATE")
+    rep = rpm_one("""
+        SELECT COUNT(*) AS n, COALESCE(SUM(r.paid_total), 0) AS amount
+        FROM rapidmoney_repayment_report r WHERE r.payment_date = CURRENT_DATE
+    """)
 
-    def row(metric, all_n, web=None, app=None, note=None):
+    def row(metric, all_n, amount=None, web=None, app=None, note=None, net=None):
         known = (web or 0) + (app or 0) if web is not None else 0
         return {
             "metric": metric, "all": int(all_n or 0),
+            "amount": float(amount) if amount is not None else None,
+            "net": float(net) if net is not None else None,
             "web": int(web) if web is not None else None,
             "app": int(app) if app is not None else None,
             "app_pct": _pct(app, known) if web is not None and known else None,
@@ -211,9 +222,10 @@ def today_breakdown() -> list[dict]:
         # Reporting 100% web would say the app brings in nobody, which is not
         # something the data supports either way.
         row("Sign Ups", signups["n"], note="platform not recorded on sign-up"),
-        row("Fees Paid", fees["all_n"], fees["web"], fees["app"]),
-        row("Disbursals", disb["n"], note="platform not recorded on disbursal"),
-        row("Repayments", rep["n"], note="platform not recorded on repayment"),
+        row("Fees Paid", fees["all_n"], fees["amount"], fees["web"], fees["app"]),
+        row("Disbursals", disb["n"], disb["gross"], net=disb["net"],
+            note="platform not recorded on disbursal"),
+        row("Repayments", rep["n"], rep["amount"], note="platform not recorded on repayment"),
     ]
 
 
